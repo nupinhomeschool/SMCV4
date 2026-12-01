@@ -3280,7 +3280,7 @@ jobs:
                   rowK.addView(pill("🔑  กุญแจที่เชื่อถือ", true) { fwKeysDialog() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
                   rowK.addView(pill("📜  ประวัติ", true) { fwLogDialog() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(5) })
                   c2.addView(rowK, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
-                  fwRawBtn = pill("🛠  โหมดช่าง: ใช้ไฟล์ .BIN ดิบ (ไม่ปลอดภัย — ต้องใช้ PIN)", true) { fwRawToggle() }
+                  fwRawBtn = pill("🛠  โหมดช่าง: ใช้ไฟล์ .BIN ดิบ (ไม่ปลอดภัย — ต้องใส่รหัสช่าง)", true) { fwRawToggle() }
                   fwRawBtn.background = rounded(cGrey, 16)
                   fwRawBtn.textSize = 12f
                   c2.addView(fwRawBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
@@ -3441,7 +3441,7 @@ jobs:
                       val (name, bytes) = fwReadUri(u, 10 * 1024 * 1024)
                       if (bytes.size >= 4 && String(bytes, 0, 4, Charsets.US_ASCII).let { it == "FWX1" || it == "FWX2" }) fwLoadSecure(bytes, name)
                       else if (fwRaw) fwLoadRaw(bytes, name)
-                      else error("นี่ไม่ใช่ไฟล์ .fwx — ไฟล์ .BIN ดิบถูกปิดไว้เพื่อความปลอดภัย (ใช้ “โหมดช่าง” + PIN ถ้าจำเป็น)")
+                      else error("นี่ไม่ใช่ไฟล์ .fwx — ไฟล์ .BIN ดิบถูกปิดไว้เพื่อความปลอดภัย (ใช้ “โหมดช่าง” + รหัสช่าง ถ้าจำเป็น)")
                   } catch (e: Exception) {
                       fwWipe()
                       fwFileTv.text = "ยังไม่ได้เลือกไฟล์"
@@ -3626,14 +3626,28 @@ jobs:
               private fun fwRawToggle() {
                   if (fwBusy.get()) { toast("กำลังทำงานอยู่"); return }
                   if (fwRaw) { fwRaw = false; fwApplyRawUi(); return }
-                  fwAskPin { fwRaw = true; fwApplyRawUi(); fwLogAdd("เปิดโหมดช่าง (.BIN ดิบ)") }
+                  val lock = fwLockMsg("techLock")
+                  if (lock != null) { toast(lock); return }
+                  fwAskText("โหมดช่าง", "ใส่รหัสโหมดช่างเพื่อใช้ไฟล์ .BIN ดิบ", true) { p ->
+                      val h = MessageDigest.getInstance("SHA-256").digest(p.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+                      if (java.security.MessageDigest.isEqual(h.toByteArray(), "7edf56b40d402389d3235e5db8a4cfc0fa04363e9982600fcd649e32120a908f".toByteArray())) {
+                          fwPrefs.edit().putInt("techFails", 0).apply()
+                          fwRaw = true; fwApplyRawUi(); fwLogAdd("เปิดโหมดช่าง (.BIN ดิบ)")
+                      } else {
+                          val n = fwPrefs.getInt("techFails", 0) + 1
+                          val ed = fwPrefs.edit()
+                          if (n >= 5) ed.putInt("techFails", 0).putLong("techLock", System.currentTimeMillis() + 5 * 60_000L) else ed.putInt("techFails", n)
+                          ed.apply()
+                          toast(if (n >= 5) "รหัสผิดครบ 5 ครั้ง — ล็อก 5 นาที" else "รหัสไม่ถูกต้อง (เหลือ ${5 - n} ครั้ง)")
+                      }
+                  }
               }
 
               private fun fwApplyRawUi() {
                   val v = if (fwRaw) View.VISIBLE else View.GONE
                   fwPassLabel.visibility = v
                   fwPassEt.visibility = v
-                  fwRawBtn.text = if (fwRaw) "🛠  โหมดช่างเปิดอยู่ (ไม่ปลอดภัย) — แตะเพื่อปิด" else "🛠  โหมดช่าง: ใช้ไฟล์ .BIN ดิบ (ไม่ปลอดภัย — ต้องใช้ PIN)"
+                  fwRawBtn.text = if (fwRaw) "🛠  โหมดช่างเปิดอยู่ (ไม่ปลอดภัย) — แตะเพื่อปิด" else "🛠  โหมดช่าง: ใช้ไฟล์ .BIN ดิบ (ไม่ปลอดภัย — ต้องใส่รหัสช่าง)"
                   fwRawBtn.background = rounded(if (fwRaw) cRed2 else cGrey, 16)
                   if (!fwRaw && fwPkg == null) { fwData = null; fwFileTv.text = "ยังไม่ได้เลือกไฟล์"; fwFileInfoTv.text = "" }
               }
@@ -4172,6 +4186,41 @@ jobs:
               }
           }
 
+          /** ห่อไฟล์เฟิร์มแวร์ให้ตรงกับที่ Bootloader ต้องการ: เติม 0xFF ให้ครบทวีคูณของ 8 + Header 48 ไบต์ (magic 0x30373730, ขนาด, CRC32/MPEG-2) */
+          object BootImage {
+              const val MAGIC = 0x30373730
+              const val HDR = 48
+
+              fun crc32Mpeg2(d: ByteArray): Int {
+                  var reg = -1
+                  for (b in d) {
+                      reg = reg xor ((b.toInt() and 0xFF) shl 24)
+                      repeat(8) { reg = if (reg < 0) (reg shl 1) xor 0x04C11DB7 else reg shl 1 }
+                  }
+                  return reg
+              }
+
+              private fun le32(o: ByteArray, at: Int, v: Int) { for (i in 0..3) o[at + i] = (v ushr (8 * i)).toByte() }
+
+              fun isWrapped(d: ByteArray): Boolean {
+                  if (d.size < HDR + 8) return false
+                  val m = (d[8].toInt() and 0xFF) or ((d[9].toInt() and 0xFF) shl 8) or ((d[10].toInt() and 0xFF) shl 16) or ((d[11].toInt() and 0xFF) shl 24)
+                  return m == MAGIC && (d.size - HDR) % 8 == 0
+              }
+
+              fun wrap(fw: ByteArray): ByteArray {
+                  if (isWrapped(fw)) return fw
+                  val padded = (fw.size + 7) / 8 * 8
+                  val out = ByteArray(HDR + padded) { 0xFF.toByte() }
+                  System.arraycopy(fw, 0, out, HDR, fw.size)
+                  for (i in 0 until HDR) out[i] = 0
+                  le32(out, 8, MAGIC)
+                  le32(out, 12, padded)
+                  le32(out, 16, crc32Mpeg2(out.copyOfRange(HDR, HDR + padded)))
+                  return out
+              }
+          }
+
           class BoardInfo(val boardId: Int, val major: Int, val minor: Int, val patch: Int) {
               val versionText get() = "$major.$minor.$patch"
           }
@@ -4618,7 +4667,9 @@ jobs:
               }
 
               /** ลำดับเดียวกับแอปตัวอย่าง: 0x07 รหัสผ่าน -> 0x05 CRC16 -> 0x04 ตัวเฟิร์มแวร์ */
-              fun upgrade(password: ByteArray, fw: ByteArray, timeoutMs: Int = 10000, onStage: (String) -> Unit, onProgress: (acked: Int, sent: Int, total: Int) -> Unit) {
+              fun upgrade(password: ByteArray, fwRaw: ByteArray, timeoutMs: Int = 10000, onStage: (String) -> Unit, onProgress: (acked: Int, sent: Int, total: Int) -> Unit) {
+                  val fw = BootImage.wrap(fwRaw)
+                  log("image: raw=${fwRaw.size} wrapped=${fw.size} (mod8=${(fw.size - BootImage.HDR) % 8})")
                   onStage("ส่งรหัสผ่านเข้าสู่โหมด Bootloader")
                   command(CMD_PASSWORD, password, true, timeoutMs)
                   onStage("ส่งค่า CRC16 ของไฟล์")
