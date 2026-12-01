@@ -265,7 +265,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v42"
+                  private const val VERSION = "v43"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
@@ -3177,6 +3177,7 @@ jobs:
               private lateinit var fwRawBtn: Button
               private val fwPrefs by lazy { getSharedPreferences("fwsec", Context.MODE_PRIVATE) }
               private val fwBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+              @Volatile private var fwEnablePending = false
               @Volatile private var fwCancel = false
               @Volatile private var fwArmed = false
               private var fwPendData: ByteArray? = null
@@ -3678,6 +3679,7 @@ jobs:
                   if (fwBusy.get()) return                      // กำลังส่งอยู่: แค่สลับไปใช้การเชื่อมต่อใหม่ (แท็กหลุดแล้วแตะกลับ)
                   val d = fwPendData
                   val p = fwPendPw
+                  if (fwEnablePending) { runOnUiThread { fwEnableMailbox() }; return }
                   if (fwArmed && d != null && p != null) { fwArmed = false; fwRunUpgrade(d, p) } else fwInfoWorker()
               }
 
@@ -3711,15 +3713,7 @@ jobs:
                               }
                               return@Thread
                           }
-                          runOnUiThread { fwMbCard.visibility = View.GONE }
-                          val bi = cli.readBoardInfo()
-                          runOnUiThread {
-                              fwBoardTv.text = String.format(Locale.US, "0x%02X  (%d)", bi.boardId, bi.boardId)
-                              fwVerTv.text = bi.versionText
-                              fwBoardIdVal = bi.boardId
-                              fwCurVer = bi.versionText
-                              fwSetStatus("✅", "อ่านข้อมูลบอร์ดสำเร็จ", "เลือกไฟล์ .BIN แล้วกด FIRMWARE UPDATE", 1)
-                          }
+                          fwReadBoard(cli)
                       } catch (e: FtmException) {
                           runOnUiThread { fwShowError(e, "อ่านข้อมูลบอร์ดไม่สำเร็จ") }
                       } catch (e: Exception) {
@@ -3728,6 +3722,18 @@ jobs:
                           fwBusy.set(false)
                       }
                   }.start()
+              }
+
+              private fun fwReadBoard(cli: FtmClient) {
+                  runOnUiThread { fwMbCard.visibility = View.GONE }
+                  val bi = cli.readBoardInfo()
+                  runOnUiThread {
+                      fwBoardTv.text = String.format(Locale.US, "0x%02X  (%d)", bi.boardId, bi.boardId)
+                      fwVerTv.text = bi.versionText
+                      fwBoardIdVal = bi.boardId
+                      fwCurVer = bi.versionText
+                      fwSetStatus("✅", "อ่านข้อมูลบอร์ดสำเร็จ", "เลือกไฟล์ .fwx แล้วกด FIRMWARE UPDATE", 1)
+                  }
               }
 
               private fun fwShowError(e: FtmException, head: String) {
@@ -3757,7 +3763,12 @@ jobs:
 
               private fun fwEnableMailbox() {
                   val v = fwV
-                  if (v == null || !v.isConnected) { toast("แตะมือถือที่มิเตอร์ก่อน แล้วกด “เปิด Mailbox” ภายในไม่กี่วินาที"); return }
+                  if (v == null || !v.isConnected) {
+                      fwEnablePending = true
+                      fwSetStatus("📲", "แตะมือถือที่มิเตอร์", "แตะค้างไว้ — แอปจะเขียน Addr 39 = 0x55 แล้วอ่านข้อมูลบอร์ดให้ต่อเลย", 3)
+                      return
+                  }
+                  fwEnablePending = false
                   if (!fwBusy.compareAndSet(false, true)) return
                   fwSetStatus("✍", "กำลังเขียน Addr 39…", "ห้ามเลื่อนมือถือออกจากมิเตอร์", 3)
                   Thread {
@@ -3770,7 +3781,24 @@ jobs:
                           if (!writeBlock(v, 9, blk, info.extended)) error("เขียนไม่สำเร็จ")
                           val back = readBlocks(v, 9, 1, 4, info.extended)
                           if (back == null || back[3] != 0x55.toByte()) error("อ่านกลับแล้วค่าไม่ตรง")
-                          runOnUiThread { fwSetStatus("✅", "เขียน Addr 39 = 0x55 แล้ว", String.format(Locale.US, "ค่าเดิม 0x%02X\nรอให้มิเตอร์เปิด Mailbox แล้วแตะมือถือที่มิเตอร์อีกครั้ง", oldVal), 1) }
+                          runOnUiThread { fwSetStatus("⏳", "เขียน Addr 39 = 0x55 แล้ว", String.format(Locale.US, "ค่าเดิม 0x%02X\nรอมิเตอร์เปิด Mailbox — ถือมือถือไว้นิ่ง ๆ ห้ามเอาออก", oldVal), 3) }
+                          // เหมือนแอป Drago: อ่านข้อมูลบอร์ดต่อทันทีในการแตะเดิม (รอสูงสุด ~15 วินาที)
+                          val cli = fwClient()
+                          var ok = false
+                          var last: Exception? = null
+                          for (i in 0 until 60) {
+                              try { if (cli.isMailboxEnabled()) { ok = true; break } } catch (e: Exception) { last = e }
+                              Thread.sleep(250)
+                          }
+                          if (ok) {
+                              var done = false
+                              for (i in 0 until 4) {
+                                  try { fwReadBoard(cli); done = true; break } catch (e: Exception) { last = e; Thread.sleep(300) }
+                              }
+                              if (!done) runOnUiThread { fwSetStatus("⚠", "เปิด Mailbox แล้ว แต่อ่านบอร์ดไม่สำเร็จ", "${last?.message ?: ""}\nแตะมือถือที่มิเตอร์อีกครั้ง", 3) }
+                          } else {
+                              runOnUiThread { fwSetStatus("⚠", "มิเตอร์ยังไม่เปิด Mailbox", "เขียนค่าแล้วแต่ยังไม่ตอบ — ลองแตะมือถือที่มิเตอร์อีกครั้ง หรือรีเซ็ตมิเตอร์หนึ่งครั้งแล้วแตะใหม่${if (last != null) "\n(${last.message})" else ""}", 3) }
+                          }
                       } catch (e: Exception) {
                           runOnUiThread { fwSetStatus("❌", "เปิด Mailbox ไม่สำเร็จ", e.message ?: "ผิดพลาด", 2) }
                       } finally {
