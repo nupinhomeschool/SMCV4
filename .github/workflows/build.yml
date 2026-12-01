@@ -5,7 +5,7 @@ on:
 
 env:
   # URL ของ Web App (ต้องขึ้นต้น https://)
-  WEB_APP_URL: "https://nupinhomeschool.github.io/SMCV4/"
+  WEB_APP_URL: "https://nupinhomeschool.github.io/SMCV4-app/"
 
 jobs:
   build:
@@ -174,6 +174,7 @@ jobs:
           import java.io.ByteArrayOutputStream
           import java.text.SimpleDateFormat
           import java.util.Date
+          import java.security.MessageDigest
           import java.util.Locale
 
           /** วงแหวนแสดงความคืบหน้า 0-100% (ตรงกลางมีข้อความสถานะ เปอร์เซ็นต์ และจำนวน block) */
@@ -264,11 +265,13 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v38"
+                  private const val VERSION = "v42"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
                   private const val REQ_PICKM = 4714
+                  private const val REQ_FW = 4715
+                  private const val REQ_FWKEY = 4716
                   private const val FLAGS =
                       NfcAdapter.FLAG_READER_NFC_V or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
               }
@@ -345,6 +348,15 @@ jobs:
 
               /** หน้าเว็บเรียกกลับมารายงานผล / ขอบันทึกไฟล์ที่ดาวน์โหลด */
               inner class Bridge {
+                  /** หน้าเว็บที่ล็อกด้วยกุญแจปลดล็อกสำเร็จแล้ว (ไม่มีการโหลดหน้าใหม่) — เปิดแท็บ NFC/Test Bench และส่งค่าที่ค้างอยู่ */
+                  @JavascriptInterface
+                  fun webUnlocked() {
+                      runOnUiThread {
+                          this@MainActivity.webView.evaluateJavascript("(${this@MainActivity.openNfcJs})('${this@MainActivity.effectiveMode()}')", null)
+                          if (this@MainActivity.undelivered) this@MainActivity.pendingDump?.let { this@MainActivity.push(it) }
+                      }
+                  }
+
                   /** เว็บบอกสถานะการส่งค่าขึ้นคอม (busy / ok / err) → แถบสัญญาณใหญ่ + สั่นเครื่อง (โรงงานเสียงดังไม่ได้ยิน) */
                   @JavascriptInterface
                   fun sendState(kind: String, text: String) {
@@ -492,6 +504,7 @@ jobs:
                       addView(readerScreen, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))   // หน้าอ่าน NFC ซ้อนด้านบน
                       addView(provBuildScreen(), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) // ฟอร์มลงทะเบียนมิเตอร์ใหม่
                       addView(editBuildScreen(), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) // ฟอร์มแก้ไขค่ามิเตอร์ (Service)
+                      addView(fwBuildScreen(), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))   // อัปเดตเฟิร์มแวร์ (Bootloader)
                       tvSendBanner = label("", 20f, Color.WHITE, true).apply {
                           gravity = Gravity.CENTER
                           visibility = View.GONE
@@ -596,6 +609,7 @@ jobs:
                   val btnWriteTab = pill("✍  เขียนค่าลงมิเตอร์  (K · ทิศทาง · ช่วงบันทึก · เวลา)", false) { openWriteTab() }
                   val btnProv = pill("🆕  ลงทะเบียน / ตั้งค่ามิเตอร์ใหม่", true) { provOpenScreen() }
                   val btnEdit = pill("🛠  แก้ไขค่ามิเตอร์ที่ใช้งานอยู่  (Service)", false) { editResetAll(); editOpenScreen() }
+                  val btnFw = pill("⬆  อัปเดตเฟิร์มแวร์  (Bootloader)", false) { fwOpenScreen() }
                   btnProv.textSize = 16f
                   val btnCam = pill("📷  ถ่ายหน้าปัดมิเตอร์", true) { openCamera() }
                   val btnPick = pill("🖼 เลือกรูป", false) { openGallery() }
@@ -665,6 +679,7 @@ jobs:
                       addView(writeBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
                       addView(btnProv, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
                       addView(btnEdit, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                      addView(btnFw, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
                       addView(progCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
                       addView(infoCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
                       addView(cbSave, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
@@ -780,6 +795,12 @@ jobs:
                       camUri = null
                       if (resultCode == RESULT_OK && u != null) analyzeImage(u, true)
                       else { forceSlot = -1; if (u != null) discardImage(u, true) }
+                  } else if (requestCode == REQ_FW) {
+                      val u = data?.data
+                      if (resultCode == RESULT_OK && u != null) fwLoadFile(u)
+                  } else if (requestCode == REQ_FWKEY) {
+                      val u = data?.data
+                      if (resultCode == RESULT_OK && u != null) fwImportKey(u)
                   } else if (requestCode == REQ_PICKM) {
                       if (resultCode == RESULT_OK) handleMultiPick(data)
                   } else if (requestCode == REQ_PICK) {
@@ -804,6 +825,7 @@ jobs:
 
               @Deprecated("Deprecated in Java")
               override fun onBackPressed() {
+                  if (fwOpen) { fwBack(); return }
                   if (provOpen) { provClose(); return }
                   if (editOpen) { editClose(); return }
                   if (readerScreen.visibility == View.GONE) {
@@ -818,6 +840,7 @@ jobs:
               override fun onTagDiscovered(tag: Tag) {
                   val wj = writeJob
                   if (wj != null) { if (!writing) doWrite(tag, wj); return }
+                  if (fwOpen) { fwOnTag(tag); return }
                   if (provOpen) { runOnUiThread { toast("กด “เตรียมเขียน” ก่อน แล้วจึงแตะมือถือที่มิเตอร์") }; return }
                   if (editOpen) { runOnUiThread { toast("กด “โหลดค่าจากมิเตอร์” หรือ “ยืนยัน” ก่อน แล้วจึงแตะมือถือที่มิเตอร์") }; return }
                   if (effectiveMode() == "mech") { runOnUiThread { toast("โหมดกลไก: ใช้ปุ่ม 📷 ถ่ายหน้าปัด (กดปุ่มโหมดเพื่อกลับไปอ่าน NFC)") }; return }
@@ -1195,6 +1218,7 @@ jobs:
                       else -> { tvNfc.text = "●  NFC พร้อม"; tvNfc.background = rounded(cBlue, 20, Color.argb(120, 255, 255, 255), 1) }
                   }
                   if (::tvNfc2.isInitialized) { tvNfc2.text = tvNfc.text; tvNfc2.background = tvNfc.background.constantState?.newDrawable()?.mutate() }
+                  if (::tvNfc4.isInitialized) { tvNfc4.text = tvNfc.text; tvNfc4.background = tvNfc.background.constantState?.newDrawable()?.mutate() }
                   if (::tvNfc3.isInitialized) { tvNfc3.text = tvNfc.text; tvNfc3.background = tvNfc.background.constantState?.newDrawable()?.mutate() }
                   if (a != null && !a.isEnabled) toast("กรุณาเปิด NFC ในการตั้งค่าของมือถือ")
               }
@@ -3118,6 +3142,745 @@ jobs:
 
               // =====================================================================  helper ด้าน UI
 
+              // =====================================================================  อัปเดตเฟิร์มแวร์ (Bootloader ผ่าน ST25DV Fast Transfer Mode)
+
+              private var fwOpen = false
+              private lateinit var fwScreen: View
+              private lateinit var fwScroll: ScrollView
+              private lateinit var tvNfc4: TextView
+              private lateinit var fwBoardTv: TextView
+              private lateinit var fwVerTv: TextView
+              private lateinit var fwMeterTv: TextView
+              private lateinit var fwEepromTv: TextView
+              private lateinit var fwUidTv: TextView
+              private lateinit var fwFileTv: TextView
+              private lateinit var fwFileInfoTv: TextView
+              private lateinit var fwPassEt: EditText
+              private lateinit var fwStatusCard: LinearLayout
+              private lateinit var fwStatusIcon: TextView
+              private lateinit var fwStatusTitle: TextView
+              private lateinit var fwStatusDetail: TextView
+              private lateinit var fwMbCard: LinearLayout
+              private lateinit var fwBar: ProgressBar
+              private lateinit var fwTimerTv: TextView
+              private lateinit var fwCountTv: TextView
+              private lateinit var fwGoBtn: Button
+              private lateinit var fwCancelBtn: Button
+
+              @Volatile private var fwV: NfcV? = null
+              private var fwPkg: FwxPackage? = null
+              private var fwRaw = false
+              private var fwBoardIdVal: Int? = null
+              private var fwMeterVal: String? = null
+              private var fwCurVer: String? = null
+              private lateinit var fwPassLabel: TextView
+              private lateinit var fwRawBtn: Button
+              private val fwPrefs by lazy { getSharedPreferences("fwsec", Context.MODE_PRIVATE) }
+              private val fwBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+              @Volatile private var fwCancel = false
+              @Volatile private var fwArmed = false
+              private var fwPendData: ByteArray? = null
+              private var fwPendPw: ByteArray? = null
+              private var fwData: ByteArray? = null
+              private var fwName = ""
+              private var fwT0 = 0L
+              private var fwRunning = false
+              private val fwClock = object : Runnable {
+                  override fun run() {
+                      if (!fwRunning) return
+                      val s = (SystemClock.elapsedRealtime() - fwT0) / 1000
+                      fwTimerTv.text = String.format(Locale.US, "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                      handler.postDelayed(this, 500)
+                  }
+              }
+
+              private fun fwRow(name: String, value: TextView): LinearLayout {
+                  val r = LinearLayout(this)
+                  r.orientation = LinearLayout.HORIZONTAL
+                  r.setPadding(0, dp(5), 0, dp(5))
+                  r.addView(label(name, 13f, cGrey), LinearLayout.LayoutParams(dp(120), WRAP_CONTENT))
+                  value.gravity = Gravity.END
+                  r.addView(value, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                  return r
+              }
+
+              private fun fwValue(t: String = "Unknown"): TextView = label(t, 14f, cInk, true)
+
+              private fun fwBuildScreen(): View {
+                  tvNfc4 = label("", 12f, Color.WHITE, true)
+                  tvNfc4.setPadding(dp(12), dp(6), dp(12), dp(6))
+
+                  val logoRow = LinearLayout(this)
+                  logoRow.orientation = LinearLayout.HORIZONTAL
+                  logoRow.gravity = Gravity.CENTER_VERTICAL
+                  logoRow.addView(logoImage("logo_full.png", ImageView.ScaleType.FIT_START), LinearLayout.LayoutParams(0, dp(30), 1f))
+                  logoRow.addView(provSmallBtn("✕", false) { fwBack() }, LinearLayout.LayoutParams(dp(48), WRAP_CONTENT))
+                  val titleCol = LinearLayout(this)
+                  titleCol.orientation = LinearLayout.VERTICAL
+                  titleCol.addView(label("อัปเดตเฟิร์มแวร์", 23f, Color.WHITE, true))
+                  titleCol.addView(label("Bootloader ผ่าน NFC  •  ST25DV Fast Transfer", 12f, cMuted))
+                  val titleRow = LinearLayout(this)
+                  titleRow.orientation = LinearLayout.HORIZONTAL
+                  titleRow.gravity = Gravity.CENTER_VERTICAL
+                  titleRow.addView(titleCol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                  titleRow.addView(tvNfc4, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+
+                  val chip = FwChipView(this)
+                  val hero = LinearLayout(this)
+                  hero.gravity = Gravity.CENTER
+                  hero.background = glassCard()
+                  hero.addView(chip, LinearLayout.LayoutParams(dp(150), dp(120)))
+
+                  // ---- สถานะ ----
+                  fwStatusIcon = label("📲", 40f, Color.WHITE)
+                  fwStatusIcon.gravity = Gravity.CENTER
+                  fwStatusTitle = label("", 17f, Color.WHITE, true)
+                  fwStatusTitle.gravity = Gravity.CENTER
+                  fwStatusDetail = label("", 13f, Color.WHITE)
+                  fwStatusDetail.gravity = Gravity.CENTER
+                  fwStatusCard = LinearLayout(this)
+                  fwStatusCard.orientation = LinearLayout.VERTICAL
+                  fwStatusCard.gravity = Gravity.CENTER_HORIZONTAL
+                  fwStatusCard.setPadding(dp(16), dp(14), dp(16), dp(14))
+                  fwStatusCard.addView(fwStatusIcon, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                  fwStatusCard.addView(fwStatusTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(2) })
+                  fwStatusCard.addView(fwStatusDetail, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+                  fwSetStatus("📲", "แตะมือถือที่มิเตอร์", "ระบบจะอ่าน Board ID และเวอร์ชันเฟิร์มแวร์ให้อัตโนมัติ", 0)
+
+                  // ---- Mailbox ปิดอยู่ ----
+                  fwMbCard = LinearLayout(this)
+                  fwMbCard.orientation = LinearLayout.VERTICAL
+                  fwMbCard.setPadding(dp(16), dp(14), dp(16), dp(14))
+                  fwMbCard.background = rounded(Color.argb(70, 251, 191, 36), 22, cAmber, 2)
+                  fwMbCard.addView(label("⚠  Mailbox ของ ST25DV ยังไม่เปิด", 15f, Color.WHITE, true))
+                  fwMbCard.addView(label("ต้องให้มิเตอร์เปิด Mailbox ก่อน จึงจะส่งเฟิร์มแวร์ได้ — กดปุ่มด้านล่างเพื่อเขียนค่า 0x55 ที่ตำแหน่ง Addr 39 ของ EEPROM (วิธีเดียวกับแอปตัวอย่าง) แล้วแตะมือถือที่มิเตอร์อีกครั้ง", 12f, Color.WHITE),
+                      LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+                  fwMbCard.addView(pill("เปิด Mailbox", true) { fwEnableMailboxAsk() }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+                  fwMbCard.visibility = View.GONE
+
+                  // ---- ① ข้อมูลบอร์ด ----
+                  fwBoardTv = fwValue(); fwVerTv = fwValue(); fwMeterTv = fwValue("—"); fwEepromTv = fwValue("—"); fwUidTv = fwValue("—")
+                  val c1 = provCard("1", "ข้อมูลบอร์ด", "อ่านจากมิเตอร์เมื่อแตะ NFC")
+                  c1.addView(fwRow("Board ID", fwBoardTv), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                  c1.addView(fwRow("Firmware Version", fwVerTv))
+                  c1.addView(fwRow("Meter ID", fwMeterTv))
+                  c1.addView(fwRow("FW ใน EEPROM", fwEepromTv))
+                  c1.addView(fwRow("UID", fwUidTv))
+
+                  // ---- ② ไฟล์ .fwx ----
+                  val c2 = provCard("2", "ไฟล์เฟิร์มแวร์ (.fwx)", "ไฟล์เซ็นลายเซ็น + เข้ารหัสแล้ว — ช่างไม่ต้องรู้รหัสบูตโหลดเดอร์ และไม่มีการบันทึกไฟล์ลงเครื่อง")
+                  fwFileTv = label("ยังไม่ได้เลือกไฟล์", 15f, cInk, true)
+                  fwFileInfoTv = label("", 12f, cGrey)
+                  c2.addView(fwFileTv, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+                  c2.addView(fwFileInfoTv, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(2) })
+                  c2.addView(pill("📂  เลือกไฟล์ .fwx", true) { fwPick() }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+                  val rowK = LinearLayout(this)
+                  rowK.orientation = LinearLayout.HORIZONTAL
+                  rowK.addView(pill("🔑  กุญแจที่เชื่อถือ", true) { fwKeysDialog() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
+                  rowK.addView(pill("📜  ประวัติ", true) { fwLogDialog() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(5) })
+                  c2.addView(rowK, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                  fwRawBtn = pill("🛠  โหมดช่าง: ใช้ไฟล์ .BIN ดิบ (ไม่ปลอดภัย — ต้องใช้ PIN)", true) { fwRawToggle() }
+                  fwRawBtn.background = rounded(cGrey, 16)
+                  fwRawBtn.textSize = 12f
+                  c2.addView(fwRawBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                  fwPassLabel = label("รหัสผ่านเข้าโหมด Bootloader (เลขฐาน 16) — โหมดช่างเท่านั้น", 12f, cGrey)
+                  fwPassLabel.visibility = View.GONE
+                  c2.addView(fwPassLabel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+                  fwPassEt = EditText(this)
+                  fwPassEt.hint = "เช่น 12345678ABCDEF00"
+                  fwPassEt.setSingleLine(true)
+                  fwPassEt.typeface = tfBold
+                  fwPassEt.textSize = 15f
+                  fwPassEt.setTextColor(cInk)
+                  fwPassEt.setHintTextColor(Color.parseColor("#94A3B8"))
+                  fwPassEt.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                  fwPassEt.setPadding(dp(14), dp(10), dp(14), dp(10))
+                  fwPassEt.background = rounded(cChip, 14, cLine, 1)
+                  fwPassEt.visibility = View.GONE
+                  c2.addView(fwPassEt, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+
+                  // ---- ③ ความคืบหน้า ----
+                  fwBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+                  fwBar.max = 100
+                  fwBar.progressDrawable = makeBar(cSky, cBlue)
+                  fwTimerTv = label("00:00:00", 42f, Color.WHITE, true)
+                  fwTimerTv.gravity = Gravity.CENTER
+                  fwCountTv = label("ส่งแล้ว 0 ไบต์", 13f, cMuted, true)
+                  fwCountTv.gravity = Gravity.CENTER
+                  fwGoBtn = pill("⬆  FIRMWARE UPDATE", true) { fwStart() }
+                  fwGoBtn.textSize = 16f
+                  fwGoBtn.setPadding(dp(14), dp(16), dp(14), dp(16))
+                  fwCancelBtn = pill("⛔  ยกเลิก", true) { fwCancelTap() }
+                  fwCancelBtn.background = rounded(cRed2, 16)
+                  fwCancelBtn.visibility = View.GONE
+                  val prog = LinearLayout(this)
+                  prog.orientation = LinearLayout.VERTICAL
+                  prog.setPadding(dp(16), dp(16), dp(16), dp(16))
+                  prog.background = glassCard()
+                  prog.addView(fwGoBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                  prog.addView(fwCancelBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                  prog.addView(fwBar, LinearLayout.LayoutParams(MATCH_PARENT, dp(14)).apply { topMargin = dp(16) })
+                  prog.addView(fwTimerTv, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+                  prog.addView(fwCountTv, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+                  val footer = label("Flo Sensor Lab Co.,Ltd.  •  $VERSION", 11f, cMuted)
+                  footer.gravity = Gravity.CENTER
+
+                  val content = LinearLayout(this)
+                  content.orientation = LinearLayout.VERTICAL
+                  content.setPadding(dp(16), dp(14), dp(16), dp(24))
+                  fun add(v: View, top: Int = 12) = content.addView(v, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) })
+                  add(logoRow, 0); add(titleRow, 14); add(hero, 14); add(fwStatusCard); add(fwMbCard)
+                  add(c1); add(c2); add(prog); add(footer, 16)
+
+                  fwScroll = ScrollView(this)
+                  fwScroll.isFillViewport = true
+                  fwScroll.isClickable = true
+                  fwScroll.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(cNavy, cRoyal, cBlue))
+                  fwScroll.addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                  fwScreen = fwScroll
+                  fwScreen.visibility = View.GONE
+                  return fwScreen
+              }
+
+              private fun fwSetStatus(icon: String, title: String, detail: String, kind: Int) {
+                  val bg: Int
+                  val stroke: Int
+                  when (kind) {
+                      1 -> { bg = Color.argb(100, 16, 185, 129); stroke = cGreen }
+                      2 -> { bg = Color.argb(120, 185, 28, 28); stroke = cRed }
+                      3 -> { bg = Color.argb(70, 251, 191, 36); stroke = cAmber }
+                      else -> { bg = Color.argb(60, 56, 189, 248); stroke = cSky }
+                  }
+                  fwStatusCard.background = rounded(bg, 22, stroke, 2)
+                  fwStatusIcon.text = icon
+                  fwStatusTitle.text = title
+                  fwStatusDetail.text = detail
+              }
+
+              private fun fwOpenScreen() {
+                  fwOpen = true
+                  fwArmed = false
+                  fwMbCard.visibility = View.GONE
+                  fwBoardTv.text = "Unknown"; fwVerTv.text = "Unknown"; fwMeterTv.text = "—"; fwEepromTv.text = "—"; fwUidTv.text = "—"
+                  fwBoardIdVal = null; fwMeterVal = null; fwCurVer = null
+                  fwBar.progress = 0
+                  fwTimerTv.text = "00:00:00"
+                  fwCountTv.text = "ส่งแล้ว 0 ไบต์"
+                  fwCancelBtn.visibility = View.GONE
+                  fwGoBtn.isEnabled = true
+                  fwSetStatus("📲", "แตะมือถือที่มิเตอร์", "ระบบจะอ่าน Board ID และเวอร์ชันเฟิร์มแวร์ให้อัตโนมัติ", 0)
+                  fwScreen.visibility = View.VISIBLE
+                  refreshNfcChip()
+                  fwScroll.scrollTo(0, 0)
+              }
+
+              private fun fwClose() {
+                  fwOpen = false
+                  fwArmed = false
+                  fwRunning = false
+                  try { fwV?.close() } catch (_: Exception) {}
+                  fwV = null
+                  fwWipe()
+                  fwFileTv.text = "ยังไม่ได้เลือกไฟล์"
+                  fwFileInfoTv.text = ""
+                  fwScreen.visibility = View.GONE
+              }
+
+              private fun fwBack() {
+                  if (fwBusy.get()) { toast("กำลังทำงาน — กด “ยกเลิก” ก่อนออกจากหน้านี้"); return }
+                  fwClose()
+              }
+
+              private fun fwCancelTap() {
+                  fwCancel = true
+                  if (fwArmed) {
+                      fwArmed = false
+                      fwCancelBtn.visibility = View.GONE
+                      fwGoBtn.isEnabled = true
+                      fwSetStatus("⛔", "ยกเลิกแล้ว", "กด FIRMWARE UPDATE เพื่อเริ่มใหม่", 3)
+                  } else if (fwBusy.get()) {
+                      fwSetStatus("⏳", "กำลังยกเลิก…", "รอสักครู่", 3)
+                  }
+              }
+
+              // ---------------- เลือกไฟล์ (.fwx ที่เซ็น+เข้ารหัส เป็นหลัก)
+
+              private fun fwPick() {
+                  if (fwBusy.get()) { toast("กำลังทำงานอยู่"); return }
+                  val i = Intent(Intent.ACTION_GET_CONTENT)
+                  i.type = "*/*"
+                  i.addCategory(Intent.CATEGORY_OPENABLE)
+                  startActivityForResult(Intent.createChooser(i, "เลือกไฟล์เฟิร์มแวร์ (.fwx)"), REQ_FW)
+              }
+
+              private fun fwPickKey() {
+                  val i = Intent(Intent.ACTION_GET_CONTENT)
+                  i.type = "*/*"
+                  i.addCategory(Intent.CATEGORY_OPENABLE)
+                  startActivityForResult(Intent.createChooser(i, "เลือกไฟล์กุญแจสาธารณะ (.json)"), REQ_FWKEY)
+              }
+
+              private fun fwReadUri(u: Uri, limit: Int): Pair<String, ByteArray> {
+                  var name = u.lastPathSegment ?: "file"
+                  contentResolver.query(u, null, null, null, null)?.use { c ->
+                      if (c.moveToFirst()) {
+                          val ix = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                          if (ix >= 0) name = c.getString(ix) ?: name
+                      }
+                  }
+                  val bytes = contentResolver.openInputStream(u)?.use { it.readBytes() } ?: error("เปิดไฟล์ไม่ได้")
+                  if (bytes.isEmpty()) error("ไฟล์ว่างเปล่า")
+                  if (bytes.size > limit) error("ไฟล์ใหญ่เกินกำหนด")
+                  return name to bytes
+              }
+
+              private fun fwLoadFile(u: Uri) {
+                  try {
+                      val (name, bytes) = fwReadUri(u, 10 * 1024 * 1024)
+                      if (bytes.size >= 4 && String(bytes, 0, 4, Charsets.US_ASCII).let { it == "FWX1" || it == "FWX2" }) fwLoadSecure(bytes, name)
+                      else if (fwRaw) fwLoadRaw(bytes, name)
+                      else error("นี่ไม่ใช่ไฟล์ .fwx — ไฟล์ .BIN ดิบถูกปิดไว้เพื่อความปลอดภัย (ใช้ “โหมดช่าง” + PIN ถ้าจำเป็น)")
+                  } catch (e: Exception) {
+                      fwWipe()
+                      fwFileTv.text = "ยังไม่ได้เลือกไฟล์"
+                      fwFileInfoTv.text = ""
+                      fwSetStatus("❌", "เปิดไฟล์ไม่ได้", e.message ?: "ผิดพลาด", 2)
+                  }
+              }
+
+              private fun fwLoadSecure(bytes: ByteArray, name: String) {
+                  val lock = fwLockMsg("lockUntil")
+                  if (lock != null) error(lock)
+                  val parsed = Fwx.parse(bytes)
+                  val trusted = fwTrusted()
+                  if (trusted.isEmpty()) error("ยังไม่มีกุญแจที่เชื่อถือในแอป — กด “🔑 กุญแจที่เชื่อถือ” เพื่อนำเข้ากุญแจสาธารณะก่อน")
+                  Fwx.verify(parsed, trusted)
+                  fwWipe()
+                  fwFileTv.text = name
+                  fwFileInfoTv.text = "✓ ลายเซ็นถูกต้อง (กุญแจ ${parsed.header.kid})  •  เวอร์ชัน ${parsed.header.ver}\n${if (parsed.header.v2) "รอใส่กุญแจผู้ใช้…" else "รอใส่รหัสเปิดไฟล์…"}"
+                  fwAskText("เปิดไฟล์ $name", if (parsed.header.v2) "ลายเซ็นถูกต้อง — ใส่กุญแจผู้ใช้ที่ได้รับ (FSL-XXXXX-XXXXX-XXXXX-XXXXX)" else "ลายเซ็นถูกต้อง — ใส่รหัสเปิดไฟล์", !parsed.header.v2) { pass -> fwOpenPkg(parsed, pass, name) }
+              }
+
+              private fun fwOpenPkg(parsed: FwxParsed, pass: String, name: String) {
+                  fwSetStatus("🔐", "กำลังถอดรหัสไฟล์…", "รอสักครู่", 0)
+                  Thread {
+                      try {
+                          val pkg = Fwx.open(parsed, pass)
+                          fwPrefs.edit().putInt("fails", 0).apply()
+                          runOnUiThread { fwApplyPkg(pkg, name) }
+                      } catch (e: FwxException) {
+                          val n = fwPrefs.getInt("fails", 0) + 1
+                          val ed = fwPrefs.edit()
+                          if (n >= 5) ed.putInt("fails", 0).putLong("lockUntil", System.currentTimeMillis() + 5 * 60_000L) else ed.putInt("fails", n)
+                          ed.apply()
+                          val extra = if (n >= 5) "\nใส่ผิดครบ 5 ครั้ง — ล็อกการเปิดไฟล์ 5 นาที" else "\nเหลืออีก ${5 - n} ครั้งก่อนล็อก"
+                          runOnUiThread { fwFileInfoTv.text = ""; fwSetStatus("❌", "เปิดไฟล์ไม่สำเร็จ", (e.message ?: "ผิดพลาด") + extra, 2) }
+                      }
+                  }.start()
+              }
+
+              private fun fwApplyPkg(pkg: FwxPackage, name: String) {
+                  fwPkg = pkg
+                  fwData = pkg.fw
+                  fwName = name
+                  val i = pkg.inner
+                  val sha = MessageDigest.getInstance("SHA-256").digest(pkg.fw).joinToString("") { "%02X".format(it) }.substring(0, 16)
+                  fwFileTv.text = name
+                  fwFileInfoTv.text = String.format(Locale.US, "เวอร์ชัน %s  •  %,d ไบต์  •  กุญแจ %s\nSHA-256 %s…\nBoard: %s  •  Meter: %s\nหมดอายุ: %s  •  ลดเวอร์ชัน: %s%s",
+                      pkg.header.ver, pkg.fw.size, pkg.header.kid, sha,
+                      if (i.boards.isEmpty()) "ทุกรุ่น" else i.boards.joinToString(","),
+                      if (i.meters.isEmpty()) "ทุกเครื่อง" else if (i.meters.size > 3) "${i.meters.size} เครื่อง" else i.meters.joinToString(","),
+                      if (i.notAfter.isEmpty()) "ไม่กำหนด" else i.notAfter, if (i.allowDowngrade) "อนุญาต" else "ไม่อนุญาต",
+                      if (i.note.isEmpty()) "" else "\nหมายเหตุ: ${i.note}")
+                  fwSetStatus("✅", "เปิดไฟล์สำเร็จ", "แตะมิเตอร์เพื่อตรวจ Board/Meter/เวอร์ชัน แล้วกด FIRMWARE UPDATE", 1)
+              }
+
+              private fun fwLoadRaw(bytes: ByteArray, name: String) {
+                  if (bytes.size > 4 * 1024 * 1024) error("ไฟล์ใหญ่เกิน 4 MB")
+                  if (bytes.all { it == 0.toByte() } || bytes.all { it == 0xFF.toByte() }) error("ไฟล์มีแต่ 0x00 หรือ 0xFF — ไม่ใช่เฟิร์มแวร์")
+                  fwWipe()
+                  fwData = bytes
+                  fwName = name
+                  val crc = FtmCrc.crc16(bytes)
+                  var vec = "⚠ ไม่พบ Vector table แบบ ARM Cortex-M — ตรวจให้แน่ใจว่าเป็นไฟล์ที่ถูกต้อง"
+                  if (bytes.size >= 8) {
+                      val sp = (bytes[0].toInt() and 0xFF) or ((bytes[1].toInt() and 0xFF) shl 8) or ((bytes[2].toInt() and 0xFF) shl 16) or ((bytes[3].toInt() and 0xFF) shl 24)
+                      val rs = (bytes[4].toInt() and 0xFF) or ((bytes[5].toInt() and 0xFF) shl 8) or ((bytes[6].toInt() and 0xFF) shl 16) or ((bytes[7].toInt() and 0xFF) shl 24)
+                      if ((sp ushr 28) == 2 && (rs and 1) == 1 && (rs ushr 29) == 0) vec = "✓ รูปแบบไฟล์เหมือนเฟิร์มแวร์ ARM Cortex-M"
+                  }
+                  fwFileTv.text = name
+                  fwFileInfoTv.text = String.format(Locale.US, "⚠ ไฟล์ดิบ ไม่มีลายเซ็น/การตรวจสิทธิ์\n%,d ไบต์  •  CRC16 %04X\n%s", bytes.size, crc, vec)
+              }
+
+              /** ล้างข้อมูลลับในหน่วยความจำ (รหัสบูตโหลดเดอร์ + เฟิร์มแวร์ที่ถอดรหัสแล้ว) */
+              private fun fwWipe() {
+                  fwPkg?.inner?.pw?.fill(0)
+                  fwPkg?.fw?.fill(0)
+                  fwPkg = null
+                  fwData?.fill(0)
+                  fwData = null
+                  fwPendData = null
+                  fwPendPw = null
+              }
+
+              // ---------------- ความปลอดภัย: PIN ผู้ดูแล / ล็อก / กุญแจที่เชื่อถือ / ประวัติ
+
+              private fun fwLockMsg(key: String): String? {
+                  val t = fwPrefs.getLong(key, 0L) - System.currentTimeMillis()
+                  return if (t > 0) "ถูกล็อกชั่วคราว — ลองใหม่ได้ในอีก ${(t + 59_999) / 60_000} นาที" else null
+              }
+
+              private fun fwAskText(title: String, msg: String, password: Boolean, numeric: Boolean = false, ok: (String) -> Unit) {
+                  val et = EditText(this)
+                  et.setSingleLine(true)
+                  et.inputType = if (numeric) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                  else InputType.TYPE_CLASS_TEXT or (if (password) InputType.TYPE_TEXT_VARIATION_PASSWORD else 0) or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                  val box = LinearLayout(this)
+                  box.setPadding(dp(20), dp(8), dp(20), 0)
+                  box.addView(et, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                  AlertDialog.Builder(this).setTitle(title).setMessage(msg).setView(box)
+                      .setPositiveButton("ตกลง") { _, _ -> ok(et.text.toString()) }
+                      .setNegativeButton("ยกเลิก", null).show()
+              }
+
+              private fun fwPinHash(pin: String, salt: ByteArray): String =
+                  Fwx.pbkdf2(pin.toByteArray(Charsets.UTF_8), salt, 100_000).joinToString("") { "%02x".format(it) }
+
+              /** ขอ PIN ผู้ดูแล (ครั้งแรกให้ตั้ง PIN) แล้วทำ [then] เมื่อถูกต้อง */
+              private fun fwAskPin(then: () -> Unit) {
+                  val lock = fwLockMsg("pinLock")
+                  if (lock != null) { toast(lock); return }
+                  if (!fwPrefs.contains("pinHash")) {
+                      fwAskText("ตั้ง PIN ผู้ดูแล", "ตั้ง PIN ตัวเลข 6 หลักขึ้นไป (ใช้ยืนยันเมื่อนำเข้า/ลบกุญแจ และเปิดโหมดช่าง) — จำไว้ ถ้าลืมต้องล้างข้อมูลแอป", true, true) { p1 ->
+                          if (p1.length < 6) { toast("PIN ต้องมีอย่างน้อย 6 หลัก"); return@fwAskText }
+                          fwAskText("ยืนยัน PIN", "ใส่ PIN อีกครั้ง", true, true) { p2 ->
+                              if (p1 != p2) { toast("PIN ไม่ตรงกัน"); return@fwAskText }
+                              val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+                              fwPrefs.edit().putString("pinSalt", Base64.encodeToString(salt, Base64.NO_WRAP)).putString("pinHash", fwPinHash(p1, salt)).putInt("pinFails", 0).apply()
+                              then()
+                          }
+                      }
+                      return
+                  }
+                  fwAskText("PIN ผู้ดูแล", "ใส่ PIN เพื่อดำเนินการต่อ", true, true) { p ->
+                      val salt = Base64.decode(fwPrefs.getString("pinSalt", "") ?: "", Base64.NO_WRAP)
+                      val ok = java.security.MessageDigest.isEqual(fwPinHash(p, salt).toByteArray(), (fwPrefs.getString("pinHash", "") ?: "").toByteArray())
+                      if (ok) { fwPrefs.edit().putInt("pinFails", 0).apply(); then() }
+                      else {
+                          val n = fwPrefs.getInt("pinFails", 0) + 1
+                          val ed = fwPrefs.edit()
+                          if (n >= 5) ed.putInt("pinFails", 0).putLong("pinLock", System.currentTimeMillis() + 5 * 60_000L) else ed.putInt("pinFails", n)
+                          ed.apply()
+                          toast(if (n >= 5) "PIN ผิดครบ 5 ครั้ง — ล็อก 5 นาที" else "PIN ไม่ถูกต้อง (เหลือ ${5 - n} ครั้ง)")
+                      }
+                  }
+              }
+
+              private fun fwTrusted(): List<TrustKey> {
+                  return try {
+                      val arr = Fwx.MiniJson.parse(fwPrefs.getString("keys", "[]") ?: "[]") as? List<*> ?: return emptyList()
+                      arr.mapNotNull { o ->
+                          @Suppress("UNCHECKED_CAST") val m = o as? Map<String, Any?> ?: return@mapNotNull null
+                          try {
+                              val d = java.util.Base64.getUrlDecoder().decode(m["x"] as String)
+                              val e = java.util.Base64.getUrlDecoder().decode(m["y"] as String)
+                              TrustKey(m["kid"] as String, d, e)
+                          } catch (ex: Exception) { null }
+                      }
+                  } catch (ex: Exception) { emptyList() }
+              }
+
+              private fun fwSaveTrusted(l: List<TrustKey>) {
+                  fwPrefs.edit().putString("keys", l.joinToString(",", "[", "]") { Fwx.trustToJson(it) }).apply()
+              }
+
+              private fun fwFingerprint(k: TrustKey): String =
+                  MessageDigest.getInstance("SHA-256").digest(k.x + k.y).joinToString("") { "%02X".format(it) }.substring(0, 16).chunked(4).joinToString("-")
+
+              private fun fwKeysDialog() {
+                  val ks = fwTrusted()
+                  val msg = if (ks.isEmpty()) "ยังไม่มีกุญแจที่เชื่อถือ\n\nนำเข้าไฟล์กุญแจสาธารณะ (fwx-public-….json) ที่ได้จาก FSL Firmware Packer"
+                  else ks.joinToString("\n") { "• ${it.kid}   ลายนิ้วมือ ${fwFingerprint(it)}" } + "\n\nแอปจะเปิดเฉพาะไฟล์ที่เซ็นด้วยกุญแจเหล่านี้"
+                  AlertDialog.Builder(this).setTitle("กุญแจที่เชื่อถือ").setMessage(msg)
+                      .setPositiveButton("นำเข้ากุญแจ") { _, _ -> fwAskPin { fwPickKey() } }
+                      .setNeutralButton("ลบทั้งหมด") { _, _ -> fwAskPin { fwSaveTrusted(emptyList()); toast("ลบกุญแจแล้ว") } }
+                      .setNegativeButton("ปิด", null).show()
+              }
+
+              private fun fwImportKey(u: Uri) {
+                  try {
+                      val (_, b) = fwReadUri(u, 4096)
+                      val k = Fwx.parseTrust(String(b, Charsets.UTF_8))
+                      AlertDialog.Builder(this).setTitle("ยืนยันการนำเข้ากุญแจ")
+                          .setMessage("ชื่อ: ${k.kid}\nลายนิ้วมือ: ${fwFingerprint(k)}\n\nตรวจลายนิ้วมือนี้กับผู้ออกกุญแจ (ผู้ใช้ FSL Firmware Packer) ก่อนยืนยัน — กุญแจชื่อเดิมจะถูกแทนที่")
+                          .setPositiveButton("เชื่อถือกุญแจนี้") { _, _ ->
+                              fwSaveTrusted(fwTrusted().filter { it.kid != k.kid } + k)
+                              fwLogAdd("นำเข้ากุญแจ ${k.kid} (${fwFingerprint(k)})")
+                              toast("นำเข้ากุญแจ ${k.kid} แล้ว")
+                          }.setNegativeButton("ยกเลิก", null).show()
+                  } catch (e: Exception) { fwSetStatus("❌", "นำเข้ากุญแจไม่สำเร็จ", e.message ?: "ผิดพลาด", 2) }
+              }
+
+              private fun fwRawToggle() {
+                  if (fwBusy.get()) { toast("กำลังทำงานอยู่"); return }
+                  if (fwRaw) { fwRaw = false; fwApplyRawUi(); return }
+                  fwAskPin { fwRaw = true; fwApplyRawUi(); fwLogAdd("เปิดโหมดช่าง (.BIN ดิบ)") }
+              }
+
+              private fun fwApplyRawUi() {
+                  val v = if (fwRaw) View.VISIBLE else View.GONE
+                  fwPassLabel.visibility = v
+                  fwPassEt.visibility = v
+                  fwRawBtn.text = if (fwRaw) "🛠  โหมดช่างเปิดอยู่ (ไม่ปลอดภัย) — แตะเพื่อปิด" else "🛠  โหมดช่าง: ใช้ไฟล์ .BIN ดิบ (ไม่ปลอดภัย — ต้องใช้ PIN)"
+                  fwRawBtn.background = rounded(if (fwRaw) cRed2 else cGrey, 16)
+                  if (!fwRaw && fwPkg == null) { fwData = null; fwFileTv.text = "ยังไม่ได้เลือกไฟล์"; fwFileInfoTv.text = "" }
+              }
+
+              private fun fwLogAdd(result: String) {
+                  val t = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                  val v = fwPkg?.header?.ver?.let { "v$it" } ?: "ดิบ"
+                  val line = "$t | $fwName | $v | meter ${fwMeterVal ?: "-"} | $result".replace("\n", " ")
+                  val old = (fwPrefs.getString("log", "") ?: "").split("\n").filter { it.isNotBlank() }.takeLast(99)
+                  fwPrefs.edit().putString("log", (old + line).joinToString("\n")).apply()
+              }
+
+              private fun fwLogDialog() {
+                  val l = (fwPrefs.getString("log", "") ?: "").split("\n").filter { it.isNotBlank() }.reversed().take(50)
+                  AlertDialog.Builder(this).setTitle("ประวัติการใช้งาน")
+                      .setMessage(if (l.isEmpty()) "ยังไม่มีประวัติ" else l.joinToString("\n\n"))
+                      .setPositiveButton("ปิด", null).show()
+              }
+
+              // ---------------- NFC
+
+              private fun fwClient(): FtmClient {
+                  val v = fwV ?: throw java.io.IOException("ไม่มีแท็ก")
+                  val maxTr = v.maxTransceiveLength
+                  return FtmClient({ f ->
+                      val cur = fwV ?: throw java.io.IOException("แท็กหลุด")
+                      try { cur.transceive(f) }
+                      catch (e: java.io.IOException) { throw e }
+                      catch (e: Exception) { throw java.io.IOException(e.message ?: "tag error") }
+                  }, maxTr, { fwCancel })
+              }
+
+              /** เรียกจาก onTagDiscovered (เธรด NFC) เมื่อหน้านี้เปิดอยู่ */
+              private fun fwOnTag(tag: Tag) {
+                  val v = NfcV.get(tag)
+                  if (v == null) { runOnUiThread { toast("แท็กนี้ไม่ใช่ NFC-V (ISO15693)") }; return }
+                  try { v.connect() } catch (e: Exception) { runOnUiThread { toast("เชื่อมต่อแท็กไม่ได้: ${e.message}") }; return }
+                  val old = fwV
+                  fwV = v
+                  if (old != null && old !== v) { try { old.close() } catch (_: Exception) {} }
+                  val uid = tag.id.reversedArray().toHex()
+                  runOnUiThread { fwUidTv.text = uid.chunked(2).joinToString(" ") }
+                  if (fwBusy.get()) return                      // กำลังส่งอยู่: แค่สลับไปใช้การเชื่อมต่อใหม่ (แท็กหลุดแล้วแตะกลับ)
+                  val d = fwPendData
+                  val p = fwPendPw
+                  if (fwArmed && d != null && p != null) { fwArmed = false; fwRunUpgrade(d, p) } else fwInfoWorker()
+              }
+
+              private fun fwInfoWorker() {
+                  if (!fwBusy.compareAndSet(false, true)) return
+                  runOnUiThread { fwSetStatus("🔎", "กำลังอ่านข้อมูลบอร์ด…", "ถือมือถือให้นิ่ง", 0) }
+                  Thread {
+                      try {
+                          val v = fwV ?: return@Thread
+                          try {
+                              val info = readMemoryInfo(v)
+                              if (info.blockSize == 4) {
+                                  val a = readBlocks(v, 18, 1, 4, info.extended)
+                                  val b = readBlocks(v, 45, 1, 4, info.extended)
+                                  runOnUiThread {
+                                      if (a != null) { fwMeterTv.text = a.toHex(); fwMeterVal = a.toHex() }
+                                      if (b != null) fwEepromTv.text = FwFmt.txt(b.toHex())
+                                  }
+                              }
+                          } catch (_: Exception) { }
+                          val cli = fwClient()
+                          var mb = false
+                          var tries = 0
+                          while (true) {
+                              try { mb = cli.isMailboxEnabled(); break } catch (e: java.io.IOException) { if (++tries >= 4) throw e; Thread.sleep(100) }
+                          }
+                          if (!mb) {
+                              runOnUiThread {
+                                  fwMbCard.visibility = View.VISIBLE
+                                  fwSetStatus("⚠", "Mailbox ยังไม่เปิด", "อ่านข้อมูลบอร์ดไม่ได้จนกว่าจะเปิด Mailbox", 3)
+                              }
+                              return@Thread
+                          }
+                          runOnUiThread { fwMbCard.visibility = View.GONE }
+                          val bi = cli.readBoardInfo()
+                          runOnUiThread {
+                              fwBoardTv.text = String.format(Locale.US, "0x%02X  (%d)", bi.boardId, bi.boardId)
+                              fwVerTv.text = bi.versionText
+                              fwBoardIdVal = bi.boardId
+                              fwCurVer = bi.versionText
+                              fwSetStatus("✅", "อ่านข้อมูลบอร์ดสำเร็จ", "เลือกไฟล์ .BIN แล้วกด FIRMWARE UPDATE", 1)
+                          }
+                      } catch (e: FtmException) {
+                          runOnUiThread { fwShowError(e, "อ่านข้อมูลบอร์ดไม่สำเร็จ") }
+                      } catch (e: Exception) {
+                          runOnUiThread { fwSetStatus("❌", "อ่านข้อมูลบอร์ดไม่สำเร็จ", "${e.message ?: "ผิดพลาด"}\nแตะมือถือที่มิเตอร์ใหม่อีกครั้ง", 2) }
+                      } finally {
+                          fwBusy.set(false)
+                      }
+                  }.start()
+              }
+
+              private fun fwShowError(e: FtmException, head: String) {
+                  when (e.kind) {
+                      FtmException.Kind.MAILBOX_OFF -> {
+                          fwMbCard.visibility = View.VISIBLE
+                          fwSetStatus("⚠", "Mailbox ยังไม่เปิด", e.message ?: "", 3)
+                      }
+                      FtmException.Kind.CANCELLED -> fwSetStatus("⛔", "ยกเลิกแล้ว", "แตะมิเตอร์แล้วกด FIRMWARE UPDATE เพื่อเริ่มใหม่", 3)
+                      FtmException.Kind.REJECTED -> fwSetStatus("❌", "command_failed", "มิเตอร์ปฏิเสธคำสั่ง — ตรวจรหัสผ่าน/ไฟล์ให้ถูกรุ่น\n${e.message ?: ""}", 2)
+                      FtmException.Kind.NO_RESPONSE -> fwSetStatus("❌", head, "ไม่มีการตอบกลับจากมิเตอร์ — ถือมือถือให้นิ่งชิดมิเตอร์ แล้วแตะใหม่\n${e.message ?: ""}", 2)
+                      else -> fwSetStatus("❌", head, e.message ?: "ผิดพลาด", 2)
+                  }
+              }
+
+              // ---------------- เปิด Mailbox (เขียน 0x55 ที่ Addr 39 เหมือนแอปตัวอย่าง)
+
+              private fun fwEnableMailboxAsk() {
+                  if (fwBusy.get()) { toast("กำลังทำงานอยู่"); return }
+                  AlertDialog.Builder(this)
+                      .setTitle("เปิด Mailbox")
+                      .setMessage("จะเขียนค่า 0x55 ลงที่ตำแหน่ง Addr 39 ใน EEPROM ของมิเตอร์ที่กำลังแตะอยู่ (ค่าเดิมจะแสดงให้ดูหลังเขียน)\n\nต้องแตะมือถือค้างไว้ที่มิเตอร์ ดำเนินการต่อไหม?")
+                      .setPositiveButton("เขียน") { _, _ -> fwEnableMailbox() }
+                      .setNegativeButton("ยกเลิก", null)
+                      .show()
+              }
+
+              private fun fwEnableMailbox() {
+                  val v = fwV
+                  if (v == null || !v.isConnected) { toast("แตะมือถือที่มิเตอร์ก่อน แล้วกด “เปิด Mailbox” ภายในไม่กี่วินาที"); return }
+                  if (!fwBusy.compareAndSet(false, true)) return
+                  fwSetStatus("✍", "กำลังเขียน Addr 39…", "ห้ามเลื่อนมือถือออกจากมิเตอร์", 3)
+                  Thread {
+                      try {
+                          val info = readMemoryInfo(v)
+                          if (info.blockSize != 4) error("ขนาดบล็อกไม่ใช่ 4 ไบต์")
+                          val blk = readBlocks(v, 9, 1, 4, info.extended) ?: error("อ่านบล็อก 9 (Addr 36–39) ไม่สำเร็จ")
+                          val oldVal = blk[3].toInt() and 0xFF
+                          blk[3] = 0x55
+                          if (!writeBlock(v, 9, blk, info.extended)) error("เขียนไม่สำเร็จ")
+                          val back = readBlocks(v, 9, 1, 4, info.extended)
+                          if (back == null || back[3] != 0x55.toByte()) error("อ่านกลับแล้วค่าไม่ตรง")
+                          runOnUiThread { fwSetStatus("✅", "เขียน Addr 39 = 0x55 แล้ว", String.format(Locale.US, "ค่าเดิม 0x%02X\nรอให้มิเตอร์เปิด Mailbox แล้วแตะมือถือที่มิเตอร์อีกครั้ง", oldVal), 1) }
+                      } catch (e: Exception) {
+                          runOnUiThread { fwSetStatus("❌", "เปิด Mailbox ไม่สำเร็จ", e.message ?: "ผิดพลาด", 2) }
+                      } finally {
+                          fwBusy.set(false)
+                      }
+                  }.start()
+              }
+
+              // ---------------- อัปเดตเฟิร์มแวร์
+
+              private fun fwStart() {
+                  if (fwBusy.get()) { toast("กำลังทำงานอยู่"); return }
+                  val d = fwData
+                  if (d == null) { toast("เลือกไฟล์ .fwx ก่อน"); return }
+                  val pkg = fwPkg
+                  val pw: ByteArray
+                  val msg: String
+                  if (pkg != null) {
+                      val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                      val bad = Fwx.checkPolicy(pkg, fwBoardIdVal, fwMeterVal, fwCurVer, today)
+                      if (bad != null) { fwSetStatus("⛔", "ไม่ผ่านเงื่อนไขของไฟล์", bad, 2); fwLogAdd("ถูกปฏิเสธ: $bad"); return }
+                      pw = pkg.inner.pw.copyOf()
+                      msg = "ไฟล์: $fwName  (เวอร์ชัน ${pkg.header.ver})\nขนาด: ${d.size} ไบต์  •  ✓ ลายเซ็น/SHA-256 ถูกต้อง\n" +
+                          "มิเตอร์: ${fwMeterVal ?: "-"}  •  Board: ${fwBoardTv.text}  •  เฟิร์มแวร์เดิม: ${fwVerTv.text}\n\n"
+                  } else {
+                      val raw = hexToBytes(fwPassEt.text.toString())
+                      if (!fwRaw || raw == null) { toast("รหัสผ่านต้องเป็นเลขฐาน 16 (0–9, A–F) จำนวนหลักเป็นเลขคู่"); return }
+                      pw = raw
+                      msg = "⚠ ไฟล์ดิบ (ไม่ได้ตรวจสิทธิ์)\nไฟล์: $fwName  •  ${d.size} ไบต์  •  CRC16 ${"%04X".format(FtmCrc.crc16(d))}\nบอร์ด: ${fwBoardTv.text}   เฟิร์มแวร์เดิม: ${fwVerTv.text}\n\n"
+                  }
+                  AlertDialog.Builder(this)
+                      .setTitle("ยืนยันอัปเดตเฟิร์มแวร์")
+                      .setMessage(msg + "⚠ ห้ามเอามือถือออกจากมิเตอร์ ห้ามปิดแอป และห้ามล็อกหน้าจอจนกว่าจะเสร็จ\nถ้าไฟล์ผิดรุ่น มิเตอร์อาจใช้งานไม่ได้และต้องส่งซ่อม")
+                      .setPositiveButton("เริ่มอัปเดต") { _, _ -> fwBegin(d, pw) }
+                      .setNegativeButton("ยกเลิก", null)
+                      .show()
+              }
+
+              private fun fwBegin(d: ByteArray, pw: ByteArray) {
+                  fwCancel = false
+                  fwBar.progress = 0
+                  fwTimerTv.text = "00:00:00"
+                  fwCountTv.text = "ส่งแล้ว 0 / ${d.size} ไบต์"
+                  val v = fwV
+                  if (v != null && v.isConnected) {
+                      fwRunUpgrade(d, pw)
+                  } else {
+                      fwPendData = d; fwPendPw = pw
+                      fwArmed = true
+                      fwGoBtn.isEnabled = false
+                      fwCancelBtn.visibility = View.VISIBLE
+                      fwSetStatus("📲", "แตะมือถือที่มิเตอร์", "แตะแล้วถือค้างไว้ให้นิ่ง ระบบจะเริ่มส่งเฟิร์มแวร์ทันที", 3)
+                  }
+              }
+
+              private fun fwRunUpgrade(d: ByteArray, pw: ByteArray) {
+                  if (!fwBusy.compareAndSet(false, true)) return
+                  fwCancel = false
+                  runOnUiThread {
+                      fwRunning = true
+                      fwT0 = SystemClock.elapsedRealtime()
+                      handler.post(fwClock)
+                      fwGoBtn.isEnabled = false
+                      fwCancelBtn.visibility = View.VISIBLE
+                      fwBar.progress = 0
+                      fwSetStatus("📡", "กำลังอัปเดต…", "ถือมือถือให้นิ่งชิดมิเตอร์ ห้ามเลื่อนออก", 3)
+                  }
+                  Thread {
+                      var success = false
+                      try {
+                          val cli = fwClient()
+                          var lastPct = -1
+                          var lastUi = 0L
+                          cli.upgrade(pw, d, 10000, { st ->
+                              runOnUiThread { fwSetStatus("📡", st, "ถือมือถือให้นิ่งชิดมิเตอร์ ห้ามเลื่อนออก", 3) }
+                          }) { acked, sent, total ->
+                              val now = SystemClock.elapsedRealtime()
+                              val pct = if (total > 0) (acked * 100L / total).toInt() else 0
+                              if (pct != lastPct || now - lastUi > 300) {
+                                  lastPct = pct; lastUi = now
+                                  runOnUiThread {
+                                      fwBar.progress = pct
+                                      fwCountTv.text = String.format(Locale.US, "ส่งแล้ว %,d / %,d ไบต์  (%d%%)", sent, total, pct)
+                                  }
+                              }
+                          }
+                          success = true
+                          val sec = (SystemClock.elapsedRealtime() - fwT0) / 1000
+                          runOnUiThread {
+                              fwRunning = false
+                              fwBar.progress = 100
+                              fwCountTv.text = String.format(Locale.US, "ส่งแล้ว %,d / %,d ไบต์  (100%%)", d.size + 1, d.size + 1)
+                              fwSetStatus("✅", "อัปเดตเฟิร์มแวร์สำเร็จ", String.format(Locale.US, "ใช้เวลา %02d:%02d — มิเตอร์จะเริ่มทำงานด้วยเฟิร์มแวร์ใหม่\nรอสักครู่ แล้วแตะอีกครั้งเพื่ออ่านเวอร์ชันใหม่", sec / 60, sec % 60), 1)
+                              fwCancelBtn.visibility = View.GONE
+                              fwGoBtn.isEnabled = true
+                              toast("command_successful")
+                              fwLogAdd("สำเร็จ")
+                          }
+                      } catch (e: FtmException) {
+                          runOnUiThread { fwRunning = false; fwShowError(e, "อัปเดตไม่สำเร็จ"); fwCancelBtn.visibility = View.GONE; fwGoBtn.isEnabled = true; fwLogAdd("ล้มเหลว: ${e.message}") }
+                      } catch (e: Exception) {
+                          runOnUiThread { fwRunning = false; fwSetStatus("❌", "อัปเดตไม่สำเร็จ", e.message ?: "ผิดพลาด", 2); fwCancelBtn.visibility = View.GONE; fwGoBtn.isEnabled = true }
+                      } finally {
+                          pw.fill(0)
+                          if (success) { try { fwV?.close() } catch (_: Exception) {}; fwV = null }
+                          fwBusy.set(false)
+                      }
+                  }.start()
+              }
+
               private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
               private fun rounded(color: Int, radiusDp: Int, strokeColor: Int = 0, strokeDp: Int = 0): GradientDrawable {
@@ -3294,6 +4057,842 @@ jobs:
                   val r = res!!
                   val ok = checkLatest(r.full).ok && !criticalBad(r.bad) && same >= need
                   return Pair(r, Verify(ok, suspect, tries, same, if (ok && !suspect) "" else if (note.isEmpty()) "ค่าไม่ตรงกันระหว่างอ่านซ้ำ" else note))
+              }
+          }
+
+          /** ไอคอนชิป (วาดด้วยโค้ด ไม่ใช้รูป) สำหรับหน้าอัปเดตเฟิร์มแวร์ */
+          private class FwChipView(ctx: Context) : View(ctx) {
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE; strokeCap = Paint.Cap.ROUND }
+              override fun onDraw(c: Canvas) {
+                  val w = width.toFloat(); val h = height.toFloat()
+                  val s = minOf(w, h)
+                  val cx = w / 2; val cy = h / 2
+                  p.strokeWidth = s * 0.04f
+                  val half = s * 0.30f
+                  c.drawRoundRect(RectF(cx - half, cy - half, cx + half, cy + half), s * 0.07f, s * 0.07f, p)
+                  val pin = s * 0.12f
+                  for (i in -1..1) {
+                      val d = i * half * 0.55f
+                      c.drawLine(cx + d, cy - half, cx + d, cy - half - pin, p)
+                      c.drawLine(cx + d, cy + half, cx + d, cy + half + pin, p)
+                      c.drawLine(cx - half, cy + d, cx - half - pin, cy + d, p)
+                      c.drawLine(cx + half, cy + d, cx + half + pin, cy + d, p)
+                  }
+                  val q = half * 0.5f
+                  val r = s * 0.035f
+                  c.drawLine(cx - q, cy - q * 0.6f, cx + q * 0.3f, cy - q * 0.6f, p)
+                  c.drawCircle(cx + q * 0.3f + r * 1.6f, cy - q * 0.6f, r * 1.6f, p)
+                  c.drawLine(cx - q * 0.3f - r * 1.6f * 2, cy, cx + q, cy, p)
+                  c.drawCircle(cx - q * 0.3f - r * 1.6f, cy, r * 1.6f, p)
+                  c.drawLine(cx - q, cy + q * 0.6f, cx + q * 0.3f, cy + q * 0.6f, p)
+                  c.drawCircle(cx + q * 0.3f + r * 1.6f, cy + q * 0.6f, r * 1.6f, p)
+              }
+          }
+          EOF_FILE
+          cat > 'app/src/main/java/com/example/smcv4reader/FirmwareUpdate.kt' << 'EOF_FILE'
+          package com.example.smcv4reader
+
+          import java.io.ByteArrayOutputStream
+          import java.io.IOException
+
+          /**
+           * ST25DV "Fast Transfer Mode" (FTM) — ส่งข้อมูลผ่าน mailbox 256 ไบต์ของ ST25DV ไปยัง MCU ของมิเตอร์
+           * ใช้ส่งเฟิร์มแวร์ให้ Bootloader (พอร์ตจากโปรโตคอลที่แอปตัวอย่าง "Drago" ใช้ — ST25 SDK FtmProtocol)
+           *
+           * คำสั่ง ISO15693 (ST manufacturer code 0x02): 0xAA WriteMsg, 0xAC ReadMsg, 0xAD ReadDynConfig, 0xAE WriteDynConfig
+           * MB_CTRL_Dyn = dynamic register 13: bit0 MB_EN, bit1 HOST_PUT_MSG (MCU วางข้อความไว้), bit2 RF_PUT_MSG (มือถือวางไว้)
+           */
+          class FtmException(msg: String, val kind: Kind = Kind.FAILED) : IOException(msg) {
+              enum class Kind { FAILED, NO_RESPONSE, MAILBOX_OFF, CANCELLED, REJECTED }
+          }
+
+          object FtmCrc {
+              /** CRC32 แบบ STM32 hardware: poly 0x04C11DB7, init 0xFFFFFFFF, ไม่ reflect, อ่านทีละ word (little-endian) ป้อน MSB ก่อน, เติม 0 ให้ครบ 4 ไบต์ */
+              fun crc32(data: ByteArray): ByteArray {
+                  val n = (data.size + 3) / 4 * 4
+                  val d = data.copyOf(n)
+                  var reg = -1 // 0xFFFFFFFF
+                  var i = 0
+                  while (i < n) {
+                      for (k in 3 downTo 0) {
+                          reg = reg xor ((d[i + k].toInt() and 0xFF) shl 24)
+                          repeat(8) { reg = if (reg < 0) (reg shl 1) xor 0x04C11DB7 else reg shl 1 }
+                      }
+                      i += 4
+                  }
+                  return byteArrayOf((reg ushr 24).toByte(), (reg ushr 16).toByte(), (reg ushr 8).toByte(), reg.toByte())
+              }
+
+              /** CRC16-CCITT (init 0xFFFF, poly 0x1021) — ส่งนำหน้าเฟิร์มแวร์ด้วยคำสั่ง 0x05 */
+              fun crc16(data: ByteArray): Int {
+                  var crc = 0xFFFF
+                  for (b in data) {
+                      crc = crc xor ((b.toInt() and 0xFF) shl 8)
+                      repeat(8) { crc = if (crc and 0x8000 != 0) (crc shl 1) xor 0x1021 else crc shl 1; crc = crc and 0xFFFF }
+                  }
+                  return crc and 0xFFFF
+              }
+          }
+
+          class BoardInfo(val boardId: Int, val major: Int, val minor: Int, val patch: Int) {
+              val versionText get() = "$major.$minor.$patch"
+          }
+
+          /**
+           * @param tx ส่งเฟรม ISO15693 ดิบ (NfcV.transceive) แล้วคืนคำตอบ (ไบต์แรก = response flags) — โยน IOException เมื่อแท็กหลุด
+           * @param maxTransceive ค่า NfcV.getMaxTransceiveLength()
+           */
+          class FtmClient(
+              private val tx: (ByteArray) -> ByteArray,
+              maxTransceive: Int,
+              private val cancelled: () -> Boolean = { false },
+              private val log: (String) -> Unit = {},
+              private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
+              private val clock: () -> Long = { System.currentTimeMillis() }
+          ) {
+              companion object {
+                  const val CMD_BOARD_INFO = 0x00
+                  const val CMD_FW_UPGRADE = 0x04
+                  const val CMD_SEND_DATA = 0x05
+                  const val CMD_PASSWORD = 0x07
+                  const val ST_OK: Byte = 0x81.toByte()
+                  const val SEG_OK: Byte = 0x80.toByte()
+                  const val SEG_ERR: Byte = 0x81.toByte()
+                  private const val F: Byte = 0x02
+                  private const val ST: Byte = 0x02
+                  private const val OP_WRITE_MSG = 0xAA
+                  private const val OP_READ_MSG = 0xAC
+                  private const val OP_READ_DYN = 0xAD
+                  private const val OP_WRITE_DYN = 0xAE
+                  const val REG_MB_CTRL = 13
+              }
+
+              val maxTx: Int = minOf(maxTransceive - 4, 256)
+              var gapMs = 80L
+              var ackPollMs = 10L
+              var maxRetries = 50
+              var packetsPerSegment = 20
+
+              private var lastCmd = 0L
+              private var firstErr = 0L
+
+              // ---------------------------------------------------------------- ชั้น ISO15693
+
+              private fun call(frame: ByteArray): ByteArray {
+                  lastCmd = clock()
+                  val r = tx(frame)
+                  if (r.isEmpty()) throw FtmException("ไม่มีคำตอบจากแท็ก", FtmException.Kind.NO_RESPONSE)
+                  return r
+              }
+
+              fun readDyn(id: Int): Int {
+                  val r = call(byteArrayOf(F, OP_READ_DYN.toByte(), ST, id.toByte()))
+                  if (r[0] != 0.toByte() || r.size < 2) throw FtmException("ReadDynConfig ถูกปฏิเสธ (0x%02X)".format(r[0]), FtmException.Kind.REJECTED)
+                  return r[1].toInt() and 0xFF
+              }
+
+              fun writeDyn(id: Int, value: Int) {
+                  val r = call(byteArrayOf(F, OP_WRITE_DYN.toByte(), ST, id.toByte(), value.toByte()))
+                  if (r[0] != 0.toByte()) throw FtmException("WriteDynConfig ถูกปฏิเสธ (0x%02X)".format(r[0]), FtmException.Kind.REJECTED)
+              }
+
+              private fun writeMsg(data: ByteArray) {
+                  require(data.isNotEmpty() && data.size <= 256)
+                  val r = call(byteArrayOf(F, OP_WRITE_MSG.toByte(), ST, (data.size - 1).toByte()) + data)
+                  if (r[0] != 0.toByte()) throw FtmException("WriteMsg ถูกปฏิเสธ (0x%02X)".format(r[0]), FtmException.Kind.REJECTED)
+              }
+
+              /** คืนไบต์ทั้งหมดรวม response flag ตัวแรก (ต้องเป็น 0) */
+              private fun readMsg(): ByteArray {
+                  val r = call(byteArrayOf(F, OP_READ_MSG.toByte(), ST, 0, 0))
+                  if (r[0] != 0.toByte()) throw FtmException("ReadMsg ถูกปฏิเสธ (0x%02X)".format(r[0]), FtmException.Kind.REJECTED)
+                  return r
+              }
+
+              fun isMailboxEnabled(): Boolean = readDyn(REG_MB_CTRL) and 1 == 1
+              private fun hostPut(b: Int) = b and 2 == 2
+              private fun rfPut(b: Int) = b and 4 == 4
+
+              private fun resetMailbox() {
+                  log("reset mailbox")
+                  writeDyn(REG_MB_CTRL, 0x00)
+                  writeDyn(REG_MB_CTRL, 0x01)
+              }
+
+              // ---------------------------------------------------------------- เวลา / ยกเลิก
+
+              private fun checkCancel() { if (cancelled()) throw FtmException("ยกเลิก", FtmException.Kind.CANCELLED) }
+
+              private fun sleepGap() {
+                  val d = clock() - lastCmd
+                  if (d < gapMs) sleeper(gapMs - d)
+              }
+
+              private fun errElapsed(): Long {
+                  val now = clock()
+                  if (firstErr != 0L) return now - firstErr
+                  firstErr = now
+                  return 0L
+              }
+
+              private fun errReset() { firstErr = 0L }
+
+              private class RestartSegment : RuntimeException()
+
+              // ---------------------------------------------------------------- สร้างแพ็กเก็ต
+
+              private fun prepare(lenField: Boolean, start: Boolean, end: Boolean, position: Int, data: ByteArray, total: Int, segNo: Int, errCtl: Boolean): ByteArray {
+                  var ctrl = position shl 2
+                  if (start) ctrl = ctrl or 0x10
+                  if (end) ctrl = ctrl or 0x20
+                  if (lenField) ctrl = ctrl or 0x40
+                  if (segNo % 2 == 1) ctrl = ctrl or 0x02
+                  if (errCtl) ctrl = ctrl or 0x01
+                  val o = ByteArrayOutputStream()
+                  o.write(ctrl)
+                  if (lenField) o.write(if (end) data.size + 4 else data.size)
+                  if (position == 1) {
+                      require(total != 0)
+                      o.write(total ushr 24); o.write(total ushr 16); o.write(total ushr 8); o.write(total)
+                  }
+                  o.write(data)
+                  return o.toByteArray()
+              }
+
+              /** แบ่งข้อมูล 1 segment เป็นแพ็กเก็ต (พอร์ตจาก sendNextSegmentPacket) */
+              internal fun buildSegment(seg: ByteArray, remAfter: Int, startPkt: Int, segNo: Int, total: Int, crc: ByteArray): List<ByteArray> {
+                  val out = ArrayList<ByteArray>()
+                  var off = 0
+                  var pkt = startPkt
+                  val n = packetsPerSegment
+                  while (off < seg.size) {
+                      val rem = seg.size - off
+                      val start: Boolean
+                      val end: Boolean
+                      val lenField: Boolean
+                      val len: Int
+                      val position: Int
+                      var totalField = 0
+                      if (pkt != 0) {
+                          if (rem + 1 + 1 + 4 <= maxTx) {
+                              start = pkt % n == 0; position = if (remAfter != 0) 2 else 3; len = rem; end = true; lenField = true
+                          } else if (rem + 1 + 4 == maxTx) {
+                              start = pkt % n == 0; position = if (remAfter != 0) 2 else 3; len = rem; end = true; lenField = false
+                          } else if (rem + 1 <= maxTx) {
+                              start = pkt % n == 0; end = false; lenField = true; len = rem - 1; position = 2
+                          } else {
+                              start = pkt % n == 0; end = false; lenField = false; len = maxTx - 1; position = 2
+                          }
+                      } else {
+                          if (rem + 1 + 1 + 4 > maxTx) {
+                              if (rem + 1 + 4 == maxTx) {
+                                  lenField = false; start = true; end = true; len = rem; position = 0
+                              } else {
+                                  lenField = false; start = true; end = false; len = maxTx - 1 - 4; position = 1; totalField = total
+                              }
+                          } else {
+                              lenField = true; start = true; end = true; len = rem; position = 0
+                          }
+                      }
+                      val chunk = seg.copyOfRange(off, off + len)
+                      off += len
+                      var p = prepare(lenField, start, end, position, chunk, totalField, segNo, true)
+                      if (end) p += crc
+                      check(p.size <= maxTx) { "แพ็กเก็ตใหญ่เกิน (${p.size} > $maxTx)" }
+                      check(lenField || p.size == maxTx) { "แพ็กเก็ตไม่มีฟิลด์ความยาวต้องเต็มขนาด" }
+                      out.add(p)
+                      pkt++
+                  }
+                  return out
+              }
+
+              // ---------------------------------------------------------------- ส่งคำสั่ง
+
+              /** ส่งคำสั่ง 1 ชุดแล้วรอผลตอบกลับ — คืนข้อมูลหลังไบต์สถานะ (ไม่มีก็ได้ขนาด 0) */
+              fun command(cmd: Int, data: ByteArray, errorControl: Boolean, timeoutMs: Int, onProgress: ((acked: Int, sent: Int, total: Int) -> Unit)? = null): ByteArray {
+                  var enabled = false
+                  var tries = 0
+                  while (true) {
+                      checkCancel()
+                      try { enabled = isMailboxEnabled(); break } catch (e: IOException) {
+                          if (++tries >= 6) throw e
+                          sleeper(gapMs)
+                      }
+                  }
+                  if (!enabled) throw FtmException("Mailbox ของ ST25DV ยังไม่เปิด", FtmException.Kind.MAILBOX_OFF)
+                  val payload = byteArrayOf(cmd.toByte()) + data
+                  errReset()
+                  if (errorControl) sendSegments(payload, timeoutMs, onProgress) else sendPlain(payload, timeoutMs, onProgress)
+                  errReset()
+                  val resp = receive(timeoutMs)
+                  if (resp.size < 2) throw FtmException("คำตอบสั้นเกินไป")
+                  if (resp[0] != (cmd or 0x80).toByte()) throw FtmException("คำตอบไม่ตรงกับคำสั่ง (0x%02X)".format(resp[0]))
+                  if (resp[1] != ST_OK) throw FtmException("มิเตอร์ปฏิเสธคำสั่ง 0x%02X (สถานะ 0x%02X)".format(cmd, resp[1]), FtmException.Kind.REJECTED)
+                  return resp.copyOfRange(2, resp.size)
+              }
+
+              private fun sendPlain(payload: ByteArray, timeoutMs: Int, onProgress: ((Int, Int, Int) -> Unit)?) {
+                  val total = payload.size
+                  var off = 0
+                  var pkt = 0
+                  while (off < total) {
+                      checkCancel()
+                      val rem = total - off
+                      val lenField: Boolean
+                      val len: Int
+                      val position: Int
+                      if (pkt == 0) {
+                          if (rem + 2 <= maxTx) { len = rem; position = 0; lenField = true }
+                          else { len = maxTx - 1 - 4; position = 1; lenField = false }
+                      } else if (rem + 2 <= maxTx) { len = rem; position = 3; lenField = true }
+                      else if (rem + 1 == maxTx) { len = rem; position = 3; lenField = false }
+                      else { len = maxTx - 1; position = 2; lenField = false }
+                      val p = prepare(lenField, false, false, position, payload.copyOfRange(off, off + len), total, 0, false)
+                      try {
+                          writeMsg(p)
+                          errReset()
+                          off += len; pkt++
+                          onProgress?.invoke(off, off, total)
+                          sleepGap()
+                      } catch (e: FtmException) {
+                          if (e.kind == FtmException.Kind.CANCELLED) throw e
+                          if (errElapsed() >= timeoutMs) throw FtmException("หมดเวลาส่งข้อมูล: ${e.message}", FtmException.Kind.NO_RESPONSE)
+                          sleepGap()
+                      } catch (e: IOException) {
+                          if (errElapsed() >= timeoutMs) throw FtmException("หมดเวลา: แท็กหลุดจากสนาม NFC", FtmException.Kind.NO_RESPONSE)
+                          sleeper(gapMs)
+                      }
+                  }
+              }
+
+              private fun writePacketWithRecovery(p: ByteArray, timeoutMs: Int) {
+                  while (true) {
+                      checkCancel()
+                      try {
+                          writeMsg(p)
+                          errReset()
+                          return
+                      } catch (e: FtmException) {
+                          if (e.kind == FtmException.Kind.CANCELLED) throw e
+                          if (e.kind == FtmException.Kind.REJECTED) {
+                              // mailbox มีข้อความของ MCU ค้างอยู่ -> ล้าง mailbox แล้วลองใหม่
+                              try {
+                                  if (hostPut(readDyn(REG_MB_CTRL))) { resetMailbox(); errReset() }
+                              } catch (ignored: IOException) { }
+                              if (errElapsed() >= timeoutMs) throw FtmException("หมดเวลาส่งข้อมูล: ${e.message}", FtmException.Kind.NO_RESPONSE)
+                              sleepGap()
+                          } else {
+                              if (errElapsed() >= timeoutMs) throw FtmException("หมดเวลา: ไม่มีคำตอบจากแท็ก", FtmException.Kind.NO_RESPONSE)
+                              sleeper(gapMs)
+                              throw RestartSegment()
+                          }
+                      } catch (e: IOException) {
+                          if (errElapsed() >= timeoutMs) throw FtmException("หมดเวลา: แท็กหลุดจากสนาม NFC", FtmException.Kind.NO_RESPONSE)
+                          sleeper(gapMs)
+                          throw RestartSegment()
+                      }
+                  }
+              }
+
+              private fun sendSegments(payload: ByteArray, timeoutMs: Int, onProgress: ((Int, Int, Int) -> Unit)?) {
+                  val total = payload.size
+                  val segMax = packetsPerSegment * (maxTx - 1) - 9
+                  var pos = 0
+                  var pktNo = 0
+                  var segNo = 0
+                  var retries = 0
+                  while (pos < total) {
+                      val segLen = minOf(segMax, total - pos)
+                      val seg = payload.copyOfRange(pos, pos + segLen)
+                      val remAfter = total - pos - segLen
+                      val crc = FtmCrc.crc32(seg)
+                      val packets = buildSegment(seg, remAfter, pktNo, segNo, total, crc)
+                      var done = false
+                      while (!done) {
+                          checkCancel()
+                          try {
+                              var sentInSeg = 0
+                              for ((i, p) in packets.withIndex()) {
+                                  checkCancel()
+                                  writePacketWithRecovery(p, timeoutMs)
+                                  sentInSeg = if (i == packets.size - 1) segLen else minOf(segLen, sentInSeg + p.size - 1)
+                                  onProgress?.invoke(pos, pos + sentInSeg, total)
+                                  sleepGap()
+                              }
+                              done = waitAck(timeoutMs)
+                          } catch (ignored: RestartSegment) {
+                              // แท็กหลุด -> ส่ง segment เดิมใหม่ตั้งแต่แพ็กเก็ตแรก
+                          }
+                          if (!done && ++retries >= maxRetries) throw FtmException("ส่งซ้ำครบ $maxRetries ครั้งแล้วยังไม่สำเร็จ")
+                      }
+                      pos += segLen
+                      pktNo += packets.size
+                      segNo++
+                      retries = 0
+                      onProgress?.invoke(pos, pos, total)
+                  }
+              }
+
+              /** true = SEGMENT_OK, false = ต้องส่ง segment ใหม่ */
+              private fun waitAck(timeoutMs: Int): Boolean {
+                  errReset()
+                  while (true) {
+                      checkCancel()
+                      try {
+                          val b = readDyn(REG_MB_CTRL)
+                          if (!hostPut(b)) {
+                              val te = errElapsed()
+                              if (te > 1000) return false
+                              sleeper(ackPollMs)
+                              continue
+                          }
+                          errReset()
+                          val m = readMsg()
+                          if (m.size < 2) throw FtmException("ACK สั้นเกินไป")
+                          return when (m[1]) {
+                              SEG_OK -> true
+                              SEG_ERR -> false
+                              else -> throw FtmException("ACK ผิดปกติ 0x%02X".format(m[1]))
+                          }
+                      } catch (e: FtmException) {
+                          if (e.kind == FtmException.Kind.CANCELLED || e.kind == FtmException.Kind.FAILED) throw e
+                          if (errElapsed() > timeoutMs) throw FtmException("หมดเวลารอ ACK จากมิเตอร์", FtmException.Kind.NO_RESPONSE)
+                          sleeper(gapMs)
+                      } catch (e: IOException) {
+                          if (errElapsed() > timeoutMs) throw FtmException("หมดเวลารอ ACK จากมิเตอร์", FtmException.Kind.NO_RESPONSE)
+                          sleeper(gapMs)
+                      }
+                  }
+              }
+
+              // ---------------------------------------------------------------- รับผลตอบกลับ
+
+              private fun receive(timeoutMs: Int): ByteArray {
+                  val out = ByteArrayOutputStream()
+                  val segBuf = ByteArrayOutputStream()
+                  var total = 0
+                  var segNo = 0
+                  var waitRetx = false
+                  var first = true
+                  var withAck = false
+                  var noAckMode = false
+                  while (true) {
+                      checkCancel()
+                      // มีข้อความจาก MCU ให้อ่านไหม
+                      var avail = false
+                      try {
+                          val b = readDyn(REG_MB_CTRL)
+                          if (b and 1 == 0) throw FtmException("Mailbox ถูกปิดระหว่างรับข้อมูล", FtmException.Kind.MAILBOX_OFF)
+                          avail = hostPut(b) && !rfPut(b)
+                      } catch (e: FtmException) {
+                          if (e.kind == FtmException.Kind.MAILBOX_OFF || e.kind == FtmException.Kind.CANCELLED) throw e
+                      } catch (ignored: IOException) { }
+                      if (!avail) {
+                          if (errElapsed() > timeoutMs) throw FtmException("หมดเวลารอคำตอบจากมิเตอร์", FtmException.Kind.NO_RESPONSE)
+                          sleepGap()
+                          continue
+                      }
+                      errReset()
+                      val m: ByteArray
+                      try { m = readMsg() } catch (e: IOException) { if (errElapsed() > timeoutMs) throw FtmException("หมดเวลารับข้อมูล", FtmException.Kind.NO_RESPONSE); sleepGap(); continue }
+                      errReset()
+                      if (m.size < 2) throw FtmException("แพ็กเก็ตตอบกลับสั้นเกินไป")
+                      var idx = 1
+                      val ctrl = m[idx++].toInt() and 0xFF
+                      val packetLength = m.size - 2
+                      val lenField = ctrl and 0x40 != 0
+                      val segStart = ctrl and 0x10 != 0
+                      val segEnd = ctrl and 0x20 != 0
+                      val odd = ctrl and 0x02 != 0
+                      val position = (ctrl and 0x0C) shr 2
+
+                      // ---- checkConsistency
+                      if (first) {
+                          first = false
+                          when (position) {
+                              0, 1 -> if (segStart) noAckMode = false else noAckMode = true
+                              else -> waitRetx = true
+                          }
+                      } else if (waitRetx) {
+                          if (segEnd) { writeMsgSafe(byteArrayOf(SEG_ERR)) }
+                          if (segStart) waitRetx = false
+                      } else if (noAckMode && (segStart || segEnd)) {
+                          throw FtmException("ได้รับแพ็กเก็ตแบบ segment ที่ไม่ได้คาดไว้")
+                      }
+                      if (waitRetx) continue
+
+                      if (lenField) idx++
+                      if (position == 1) {
+                          total = ((m[idx].toInt() and 0xFF) shl 24) or ((m[idx + 1].toInt() and 0xFF) shl 16) or ((m[idx + 2].toInt() and 0xFF) shl 8) or (m[idx + 3].toInt() and 0xFF)
+                          idx += 4
+                      }
+                      if (segStart) { segBuf.reset(); withAck = true }
+                      var dataLength = packetLength
+                      if (lenField) dataLength--
+                      if (position == 1) dataLength -= 4
+                      if (dataLength <= 0 || idx + dataLength > m.size) throw FtmException("ความยาวแพ็กเก็ตตอบกลับไม่ถูกต้อง")
+                      val data = m.copyOfRange(idx, idx + dataLength)
+                      if (position == 0) {
+                          total = if (segEnd) dataLength - 4 else dataLength
+                          if (total <= 0) throw FtmException("ความยาวคำตอบไม่ถูกต้อง")
+                      }
+                      if (withAck) {
+                          segBuf.write(data)
+                          if (segEnd) {
+                              val sd = segBuf.toByteArray()
+                              if (sd.size < 5) throw FtmException("segment ตอบกลับสั้นเกินไป")
+                              val body = sd.copyOfRange(0, sd.size - 4)
+                              val rc = sd.copyOfRange(sd.size - 4, sd.size)
+                              if (rc.contentEquals(FtmCrc.crc32(body))) {
+                                  val expectOdd = segNo % 2 == 1
+                                  if (expectOdd == odd) { out.write(body); segNo++ }
+                                  segBuf.reset()
+                                  writeMsgSafe(byteArrayOf(SEG_OK))
+                              } else {
+                                  segBuf.reset()
+                                  writeMsgSafe(byteArrayOf(SEG_ERR))
+                                  if (++crcErrors > maxRetries) throw FtmException("CRC ของคำตอบผิดซ้ำหลายครั้ง")
+                              }
+                          }
+                      } else {
+                          out.write(data)
+                      }
+                      if (out.size() > total && total > 0) throw FtmException("ได้รับข้อมูลเกินที่คาดไว้")
+                      if (total > 0 && out.size() == total) return out.toByteArray()
+                      sleepGap()
+                  }
+              }
+
+              private var crcErrors = 0
+
+              private fun writeMsgSafe(d: ByteArray) {
+                  try { writeMsg(d) } catch (ignored: IOException) { }
+              }
+
+              // ---------------------------------------------------------------- งานระดับสูง
+
+              fun readBoardInfo(timeoutMs: Int = 2500): BoardInfo {
+                  val r = command(CMD_BOARD_INFO, byteArrayOf(0, 0), false, timeoutMs)
+                  if (r.size != 4) throw FtmException("ข้อมูลบอร์ดผิดรูปแบบ (${r.size} ไบต์)")
+                  return BoardInfo(r[0].toInt() and 0xFF, r[1].toInt() and 0xFF, r[2].toInt() and 0xFF, r[3].toInt() and 0xFF)
+              }
+
+              /** ลำดับเดียวกับแอปตัวอย่าง: 0x07 รหัสผ่าน -> 0x05 CRC16 -> 0x04 ตัวเฟิร์มแวร์ */
+              fun upgrade(password: ByteArray, fw: ByteArray, timeoutMs: Int = 10000, onStage: (String) -> Unit, onProgress: (acked: Int, sent: Int, total: Int) -> Unit) {
+                  onStage("ส่งรหัสผ่านเข้าสู่โหมด Bootloader")
+                  command(CMD_PASSWORD, password, true, timeoutMs)
+                  onStage("ส่งค่า CRC16 ของไฟล์")
+                  val crc = FtmCrc.crc16(fw)
+                  command(CMD_SEND_DATA, byteArrayOf((crc shr 8).toByte(), crc.toByte()), true, timeoutMs)
+                  onStage("กำลังส่งเฟิร์มแวร์")
+                  command(CMD_FW_UPGRADE, fw, true, timeoutMs, onProgress)
+              }
+          }
+
+          fun hexToBytes(s: String): ByteArray? {
+              val t = s.filter { !it.isWhitespace() }.removePrefix("0x").removePrefix("0X")
+              if (t.length % 2 != 0 || !t.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+              return ByteArray(t.length / 2) { t.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+          }
+          EOF_FILE
+          cat > 'app/src/main/java/com/example/smcv4reader/FwxPackage.kt' << 'EOF_FILE'
+          package com.example.smcv4reader
+
+          import java.math.BigInteger
+          import java.security.AlgorithmParameters
+          import java.security.KeyFactory
+          import java.security.MessageDigest
+          import java.security.Signature
+          import java.security.spec.ECGenParameterSpec
+          import java.security.spec.ECParameterSpec
+          import java.security.spec.ECPoint
+          import java.security.spec.ECPublicKeySpec
+          import java.util.Base64
+          import javax.crypto.Cipher
+          import javax.crypto.Mac
+          import javax.crypto.spec.GCMParameterSpec
+          import javax.crypto.spec.SecretKeySpec
+
+          /**
+           * ไฟล์ .fwx (FWX1) = เฟิร์มแวร์ + รหัสบูตโหลดเดอร์ ที่ "เซ็น" (ECDSA P-256) และ "เข้ารหัส" (AES-256-GCM, กุญแจจาก PBKDF2)
+           * โครงสร้าง: "FWX1" | u32 headerLen | header JSON | u32 ctLen | ciphertext+tag | u16 sigLen | sig(r||s)
+           * ลายเซ็นครอบทุกไบต์ตั้งแต่ "FWX1" ถึงท้าย ciphertext; header เป็น AAD ของ GCM
+           */
+          class FwxException(msg: String) : Exception(msg)
+
+          class TrustKey(val kid: String, val x: ByteArray, val y: ByteArray)
+
+          class FwxRcpt(val tag: String, val salt: ByteArray, val iv: ByteArray, val iter: Int, val w: ByteArray)
+
+          class FwxHeader(val kid: String, val model: String, val ver: String, val salt: ByteArray, val iv: ByteArray, val iter: Int, val created: String, val raw: ByteArray, val v2: Boolean = false, val rcpt: List<FwxRcpt> = emptyList())
+
+          class FwxInner(val pw: ByteArray, val boards: List<Int>, val meters: List<String>, val notAfter: String, val allowDowngrade: Boolean, val fwSize: Int, val fwSha256: String, val note: String)
+
+          class FwxPackage(val header: FwxHeader, val inner: FwxInner, val fw: ByteArray)
+
+          class FwxParsed(val header: FwxHeader, val body: ByteArray, val ct: ByteArray, val sig: ByteArray)
+
+          object Fwx {
+              private const val MAX_HDR = 4096
+              private const val MAX_CT = 9 * 1024 * 1024
+
+              // ---------------------------------------------------------------- JSON เล็ก ๆ (ไม่พึ่ง org.json เพื่อทดสอบบน JVM ได้)
+              object MiniJson {
+                  fun parse(s: String): Any? { val p = P(s); val v = p.value(); p.ws(); if (p.i != s.length) throw FwxException("JSON ผิดรูปแบบ"); return v }
+                  private class P(val s: String) {
+                      var i = 0
+                      fun ws() { while (i < s.length && s[i].isWhitespace()) i++ }
+                      fun value(): Any? {
+                          ws(); if (i >= s.length) throw FwxException("JSON ผิดรูปแบบ")
+                          return when (val c = s[i]) {
+                              '{' -> obj(); '[' -> arr(); '"' -> str()
+                              't' -> lit("true", true); 'f' -> lit("false", false); 'n' -> lit("null", null)
+                              else -> if (c == '-' || c.isDigit()) num() else throw FwxException("JSON ผิดรูปแบบ")
+                          }
+                      }
+                      fun lit(w: String, v: Any?): Any? { if (!s.startsWith(w, i)) throw FwxException("JSON ผิดรูปแบบ"); i += w.length; return v }
+                      fun num(): Any { val st = i; while (i < s.length && (s[i].isDigit() || s[i] in "+-.eE")) i++; val t = s.substring(st, i); return t.toLongOrNull() ?: t.toDouble() }
+                      fun str(): String {
+                          i++; val b = StringBuilder()
+                          while (true) {
+                              if (i >= s.length) throw FwxException("JSON ผิดรูปแบบ")
+                              val c = s[i++]
+                              when (c) {
+                                  '"' -> return b.toString()
+                                  '\\' -> { val e = s[i++]; when (e) { 'n' -> b.append('\n'); 't' -> b.append('\t'); 'r' -> b.append('\r'); 'b' -> b.append('\b'); 'f' -> b.append('\u000c')
+                                      'u' -> { b.append(s.substring(i, i + 4).toInt(16).toChar()); i += 4 }; else -> b.append(e) } }
+                                  else -> b.append(c)
+                              }
+                          }
+                      }
+                      fun arr(): List<Any?> { i++; val l = ArrayList<Any?>(); ws(); if (s[i] == ']') { i++; return l }
+                          while (true) { l.add(value()); ws(); if (s[i] == ',') { i++; continue }; if (s[i] == ']') { i++; return l }; throw FwxException("JSON ผิดรูปแบบ") } }
+                      fun obj(): Map<String, Any?> { i++; val m = LinkedHashMap<String, Any?>(); ws(); if (s[i] == '}') { i++; return m }
+                          while (true) { ws(); val k = str(); ws(); if (s[i++] != ':') throw FwxException("JSON ผิดรูปแบบ"); m[k] = value(); ws()
+                              if (s[i] == ',') { i++; continue }; if (s[i] == '}') { i++; return m }; throw FwxException("JSON ผิดรูปแบบ") } }
+                  }
+              }
+
+              @Suppress("UNCHECKED_CAST")
+              private fun asMap(o: Any?): Map<String, Any?> = o as? Map<String, Any?> ?: throw FwxException("โครงสร้างข้อมูลผิดรูปแบบ")
+
+              // ---------------------------------------------------------------- อ่านโครงสร้างไฟล์
+
+              private fun u32(b: ByteArray, o: Int): Int {
+                  if (o < 0 || o + 4 > b.size) throw FwxException("ไฟล์ถูกตัดหรือเสียหาย")
+                  return ((b[o].toInt() and 0xFF) shl 24) or ((b[o + 1].toInt() and 0xFF) shl 16) or ((b[o + 2].toInt() and 0xFF) shl 8) or (b[o + 3].toInt() and 0xFF)
+              }
+
+              fun parse(file: ByteArray): FwxParsed {
+                  val magic = if (file.size >= 4) String(file, 0, 4, Charsets.US_ASCII) else ""
+                  if (file.size < 16 || (magic != "FWX1" && magic != "FWX2")) throw FwxException("ไม่ใช่ไฟล์ .fwx (FWX1/FWX2)")
+                  val v2 = magic == "FWX2"
+                  val hl = u32(file, 4)
+                  if (hl <= 0 || hl > MAX_HDR) throw FwxException("หัวไฟล์ผิดปกติ")
+                  val hdrRaw = file.copyOfRange(8, 8 + hl)
+                  val cl = u32(file, 8 + hl)
+                  if (cl <= 16 || cl > MAX_CT) throw FwxException("ขนาดข้อมูลผิดปกติ")
+                  val bodyEnd = 12 + hl + cl
+                  if (bodyEnd + 2 > file.size) throw FwxException("ไฟล์ถูกตัดหรือเสียหาย")
+                  val sl = ((file[bodyEnd].toInt() and 0xFF) shl 8) or (file[bodyEnd + 1].toInt() and 0xFF)
+                  if (sl != 64 || bodyEnd + 2 + sl != file.size) throw FwxException("ลายเซ็นผิดรูปแบบ")
+                  val h = asMap(MiniJson.parse(String(hdrRaw, Charsets.UTF_8)))
+                  val b64 = Base64.getDecoder()
+                  if (v2) {
+                      val rl = (h["rcpt"] as? List<*>) ?: throw FwxException("หัวไฟล์ไม่มีรายชื่อผู้รับ")
+                      if (rl.isEmpty() || rl.size > 500) throw FwxException("รายชื่อผู้รับผิดปกติ")
+                      val rc = rl.map {
+                          val r = asMap(it)
+                          val it2 = (r["iter"] as? Long)?.toInt() ?: throw FwxException("ผู้รับไม่มี iter")
+                          if (it2 < 50000 || it2 > 5000000) throw FwxException("พารามิเตอร์เข้ารหัสไม่ปลอดภัย/ผิดปกติ")
+                          FwxRcpt(r["tag"] as? String ?: "", b64.decode(r["salt"] as? String ?: ""), b64.decode(r["iv"] as? String ?: ""), it2, b64.decode(r["w"] as? String ?: ""))
+                      }
+                      val iv2 = b64.decode(h["iv"] as? String ?: throw FwxException("หัวไฟล์ไม่มี iv"))
+                      if (iv2.size != 12) throw FwxException("พารามิเตอร์เข้ารหัสผิดปกติ")
+                      val hd = FwxHeader(h["kid"] as? String ?: throw FwxException("หัวไฟล์ไม่มี kid"), h["model"] as? String ?: "", h["ver"] as? String ?: "", ByteArray(0), iv2, 0, h["created"] as? String ?: "", hdrRaw, true, rc)
+                      return FwxParsed(hd, file.copyOfRange(0, bodyEnd), file.copyOfRange(12 + hl, bodyEnd), file.copyOfRange(bodyEnd + 2, file.size))
+                  }
+                  val header = FwxHeader(
+                      kid = h["kid"] as? String ?: throw FwxException("หัวไฟล์ไม่มี kid"),
+                      model = h["model"] as? String ?: "",
+                      ver = h["ver"] as? String ?: "",
+                      salt = b64.decode(h["salt"] as? String ?: throw FwxException("หัวไฟล์ไม่มี salt")),
+                      iv = b64.decode(h["iv"] as? String ?: throw FwxException("หัวไฟล์ไม่มี iv")),
+                      iter = (h["iter"] as? Long)?.toInt() ?: throw FwxException("หัวไฟล์ไม่มี iter"),
+                      created = h["created"] as? String ?: "",
+                      raw = hdrRaw
+                  )
+                  if (header.iter < 100000 || header.iter > 5000000 || header.iv.size != 12 || header.salt.size < 8) throw FwxException("พารามิเตอร์เข้ารหัสไม่ปลอดภัย/ผิดปกติ")
+                  return FwxParsed(header, file.copyOfRange(0, bodyEnd), file.copyOfRange(12 + hl, bodyEnd), file.copyOfRange(bodyEnd + 2, file.size))
+              }
+
+              // ---------------------------------------------------------------- กุญแจสาธารณะ + ตรวจลายเซ็น
+
+              fun parseTrust(json: String): TrustKey {
+                  val m = asMap(MiniJson.parse(json))
+                  val d = Base64.getUrlDecoder()
+                  val kid = m["kid"] as? String ?: throw FwxException("ไฟล์กุญแจไม่มี kid")
+                  if (m["alg"] != "ES256") throw FwxException("กุญแจต้องเป็น ES256 (P-256)")
+                  val x = d.decode(m["x"] as? String ?: throw FwxException("กุญแจไม่มี x"))
+                  val y = d.decode(m["y"] as? String ?: throw FwxException("กุญแจไม่มี y"))
+                  if (x.size != 32 || y.size != 32) throw FwxException("กุญแจผิดขนาด")
+                  if (kid.isEmpty() || kid.length > 32) throw FwxException("ชื่อกุญแจไม่ถูกต้อง")
+                  publicKey(TrustKey(kid, x, y))   // ตรวจว่าอยู่บนเส้นโค้งจริง (โยน exception ถ้าไม่)
+                  return TrustKey(kid, x, y)
+              }
+
+              fun trustToJson(k: TrustKey): String {
+                  val e = Base64.getUrlEncoder().withoutPadding()
+                  return "{\"kid\":\"${k.kid}\",\"alg\":\"ES256\",\"x\":\"${e.encodeToString(k.x)}\",\"y\":\"${e.encodeToString(k.y)}\"}"
+              }
+
+              private fun publicKey(k: TrustKey): java.security.PublicKey {
+                  val ap = AlgorithmParameters.getInstance("EC")
+                  ap.init(ECGenParameterSpec("secp256r1"))
+                  val spec = ap.getParameterSpec(ECParameterSpec::class.java)
+                  return KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(BigInteger(1, k.x), BigInteger(1, k.y)), spec))
+              }
+
+              private fun rsToDer(rs: ByteArray): ByteArray {
+                  fun der(v: ByteArray): ByteArray {
+                      var s = 0
+                      while (s < v.size - 1 && v[s] == 0.toByte()) s++
+                      var t = v.copyOfRange(s, v.size)
+                      if (t[0].toInt() and 0x80 != 0) t = byteArrayOf(0) + t
+                      return byteArrayOf(0x02, t.size.toByte()) + t
+                  }
+                  val body = der(rs.copyOfRange(0, 32)) + der(rs.copyOfRange(32, 64))
+                  return byteArrayOf(0x30, body.size.toByte()) + body
+              }
+
+              /** ตรวจว่าลายเซ็นมาจากกุญแจที่เชื่อถือ (เลือกตาม kid ในหัวไฟล์) — ต้องเรียกก่อนถอดรหัส */
+              fun verify(p: FwxParsed, trusted: List<TrustKey>): TrustKey {
+                  val k = trusted.firstOrNull { it.kid == p.header.kid } ?: throw FwxException("ไม่มีกุญแจสาธารณะ \"${p.header.kid}\" ในแอป — นำเข้ากุญแจก่อน")
+                  val sg = Signature.getInstance("SHA256withECDSA")
+                  sg.initVerify(publicKey(k))
+                  sg.update(p.body)
+                  if (!sg.verify(rsToDer(p.sig))) throw FwxException("ลายเซ็นไม่ถูกต้อง — ไฟล์ไม่ได้มาจากต้นทางที่เชื่อถือ หรือถูกแก้ไข")
+                  return k
+              }
+
+              // ---------------------------------------------------------------- ถอดรหัส
+
+              fun pbkdf2(pw: ByteArray, salt: ByteArray, iter: Int, len: Int = 32): ByteArray {
+                  require(pw.isNotEmpty())
+                  val mac = Mac.getInstance("HmacSHA256")
+                  mac.init(SecretKeySpec(pw, "HmacSHA256"))
+                  val out = ByteArray(len)
+                  var block = 1
+                  var pos = 0
+                  while (pos < len) {
+                      mac.update(salt)
+                      mac.update(byteArrayOf((block ushr 24).toByte(), (block ushr 16).toByte(), (block ushr 8).toByte(), block.toByte()))
+                      var u = mac.doFinal()
+                      val t = u.copyOf()
+                      for (i in 1 until iter) { u = mac.doFinal(u); for (j in t.indices) t[j] = (t[j].toInt() xor u[j].toInt()).toByte() }
+                      val n = minOf(t.size, len - pos)
+                      System.arraycopy(t, 0, out, pos, n)
+                      pos += n; block++
+                  }
+                  return out
+              }
+
+              /** ถอดรหัสหลังตรวจลายเซ็นแล้วเท่านั้น; รหัสผิดหรือไฟล์ถูกแก้ -> FwxException */
+              fun normUserKey(s: String): String {
+                  var t = s.uppercase().filter { !it.isWhitespace() && it != '-' }
+                  if (t.startsWith("FSL")) t = t.substring(3)
+                  if (!Regex("[A-Z2-7]{20}").matches(t)) throw FwxException("รูปแบบกุญแจผู้ใช้ไม่ถูกต้อง (FSL-XXXXX-XXXXX-XXXXX-XXXXX)")
+                  return t
+              }
+
+              /** FWX2: ใช้กุญแจผู้ใช้ปลดล็อก CEK ที่ห่อไว้ให้ผู้ใช้คนนั้น แล้วถอดรหัสไฟล์ */
+              private fun openV2(p: FwxParsed, userKey: String): ByteArray {
+                  val n = normUserKey(userKey)
+                  val tag = MessageDigest.getInstance("SHA-256").digest(("FSLTAG1|" + n).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.substring(0, 8)
+                  val r = p.header.rcpt.firstOrNull { it.tag == tag } ?: throw FwxException("กุญแจนี้ไม่มีสิทธิ์เปิดไฟล์นี้")
+                  val kek = pbkdf2(n.toByteArray(Charsets.UTF_8), r.salt, r.iter)
+                  val cek = try {
+                      val c = Cipher.getInstance("AES/GCM/NoPadding")
+                      c.init(Cipher.DECRYPT_MODE, SecretKeySpec(kek, "AES"), GCMParameterSpec(128, r.iv))
+                      c.doFinal(r.w)
+                  } catch (e: java.security.GeneralSecurityException) { throw FwxException("กุญแจผู้ใช้ไม่ถูกต้อง") } finally { kek.fill(0) }
+                  try {
+                      val c = Cipher.getInstance("AES/GCM/NoPadding")
+                      c.init(Cipher.DECRYPT_MODE, SecretKeySpec(cek, "AES"), GCMParameterSpec(128, p.header.iv))
+                      c.updateAAD(p.header.raw)
+                      return c.doFinal(p.ct)
+                  } catch (e: java.security.GeneralSecurityException) { throw FwxException("ไฟล์ถูกแก้ไขหรือเสียหาย") } finally { cek.fill(0) }
+              }
+
+              fun open(p: FwxParsed, passphrase: String): FwxPackage {
+                  if (passphrase.isEmpty()) throw FwxException("ใส่รหัสเปิดไฟล์")
+                  if (p.header.v2) return finish(p, openV2(p, passphrase))
+                  val key = pbkdf2(passphrase.toByteArray(Charsets.UTF_8), p.header.salt, p.header.iter)
+                  val plain = try {
+                      val c = Cipher.getInstance("AES/GCM/NoPadding")
+                      c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, p.header.iv))
+                      c.updateAAD(p.header.raw)
+                      c.doFinal(p.ct)
+                  } catch (e: java.security.GeneralSecurityException) {
+                      throw FwxException("รหัสเปิดไฟล์ไม่ถูกต้อง")
+                  } finally { key.fill(0) }
+                  return finish(p, plain)
+              }
+
+              private fun finish(p: FwxParsed, plain: ByteArray): FwxPackage {
+                  val il = u32(plain, 0)
+                  if (il <= 0 || il > 65536 || 4 + il > plain.size) throw FwxException("ข้อมูลภายในผิดปกติ")
+                  val m = asMap(MiniJson.parse(String(plain, 4, il, Charsets.UTF_8)))
+                  val fw = plain.copyOfRange(4 + il, plain.size)
+                  plain.fill(0)
+                  val pwHex = (m["pw"] as? String ?: "").trim()
+                  val pw = hexToBytes(pwHex) ?: throw FwxException("รหัสบูตโหลดเดอร์ในไฟล์ผิดรูปแบบ")
+                  @Suppress("UNCHECKED_CAST")
+                  val inner = FwxInner(
+                      pw = pw,
+                      boards = (m["boards"] as? List<Any?>)?.map { (it as Long).toInt() } ?: emptyList(),
+                      meters = (m["meters"] as? List<Any?>)?.map { (it as String).uppercase() } ?: emptyList(),
+                      notAfter = m["notAfter"] as? String ?: "",
+                      allowDowngrade = m["allowDowngrade"] as? Boolean ?: false,
+                      fwSize = (m["fwSize"] as? Long)?.toInt() ?: -1,
+                      fwSha256 = (m["fwSha256"] as? String ?: "").lowercase(),
+                      note = m["note"] as? String ?: ""
+                  )
+                  if (inner.fwSize != fw.size) throw FwxException("ขนาดเฟิร์มแวร์ไม่ตรงกับที่ระบุ")
+                  val sha = MessageDigest.getInstance("SHA-256").digest(fw).joinToString("") { "%02x".format(it) }
+                  if (sha != inner.fwSha256) throw FwxException("SHA-256 ของเฟิร์มแวร์ไม่ตรง — ไฟล์เสียหาย")
+                  return FwxPackage(p.header, inner, fw)
+              }
+
+              // ---------------------------------------------------------------- นโยบายการใช้งาน
+
+              private fun verKey(v: String): Int? {
+                  val a = v.trim().removePrefix("v").split(".")
+                  if (a.size != 3) return null
+                  val n = a.map { it.toIntOrNull() ?: return null }
+                  if (n.any { it < 0 || it > 999 }) return null
+                  return n[0] * 1_000_000 + n[1] * 1_000 + n[2]
+              }
+
+              /** คืนข้อความผิดพลาด หรือ null ถ้าผ่าน (boardId/meterId/currentVer ว่าง = ยังไม่ทราบ → ถ้าไฟล์กำหนดข้อจำกัดไว้ จะไม่ผ่าน) */
+              fun checkPolicy(pkg: FwxPackage, boardId: Int?, meterId: String?, currentVer: String?, today: String): String? {
+                  val i = pkg.inner
+                  if (i.notAfter.isNotEmpty() && today > i.notAfter) return "ไฟล์นี้หมดอายุแล้ว (${i.notAfter})"
+                  if (i.boards.isNotEmpty()) {
+                      if (boardId == null) return "ยังไม่ทราบ Board ID ของมิเตอร์ — แตะมิเตอร์เพื่ออ่านก่อน"
+                      if (boardId !in i.boards) return "ไฟล์นี้ไม่รองรับ Board ID $boardId (อนุญาต: ${i.boards.joinToString(",")})"
+                  }
+                  if (i.meters.isNotEmpty()) {
+                      if (meterId == null) return "ยังไม่ทราบ Meter ID ของมิเตอร์ — แตะมิเตอร์เพื่ออ่านก่อน"
+                      if (meterId.uppercase() !in i.meters) return "ไฟล์นี้ไม่ได้รับอนุญาตให้ใช้กับมิเตอร์ $meterId"
+                  }
+                  if (!i.allowDowngrade) {
+                      val nv = verKey(pkg.header.ver) ?: return "เวอร์ชันในไฟล์ผิดรูปแบบ"
+                      if (currentVer == null) return "ยังไม่ทราบเวอร์ชันเฟิร์มแวร์ปัจจุบัน — แตะมิเตอร์เพื่ออ่านก่อน"
+                      val cv = verKey(currentVer) ?: return "อ่านเวอร์ชันปัจจุบันไม่ได้"
+                      if (nv <= cv) return "เวอร์ชันในไฟล์ (${pkg.header.ver}) ไม่ใหม่กว่าที่มิเตอร์ใช้อยู่ ($currentVer)"
+                  }
+                  return null
               }
           }
           EOF_FILE
@@ -5094,3 +6693,4 @@ jobs:
         with:
           name: SMCV4Reader-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
