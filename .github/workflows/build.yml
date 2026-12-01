@@ -265,7 +265,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v51"
+                  private const val VERSION = "v52"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
@@ -3177,6 +3177,7 @@ jobs:
               private lateinit var fwRawBtn: Button
               private lateinit var fwPickBtn: Button
               private lateinit var fwModeBtn: Button
+              private lateinit var fwCapBtn: Button
               private val fwPrefs by lazy { getSharedPreferences("fwsec", Context.MODE_PRIVATE) }
               private val fwBusy = java.util.concurrent.atomic.AtomicBoolean(false)
               @Volatile private var fwEnablePending = false
@@ -3292,6 +3293,11 @@ jobs:
                   fwModeBtn.textSize = 12f
                   fwModeBtn.visibility = View.GONE
                   c2.addView(fwModeBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+                  fwCapBtn = pill("", true) { val o = intArrayOf(240, 224, 192, 128, 249); FtmTune.cap = o[(o.indexOf(FtmTune.cap) + 1) % o.size]; fwApplyRawUi() }
+                  fwCapBtn.background = rounded(cGrey, 16)
+                  fwCapBtn.textSize = 12f
+                  fwCapBtn.visibility = View.GONE
+                  c2.addView(fwCapBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
                   fwPassLabel = label("รหัสผ่านเข้าโหมด Bootloader (เลขฐาน 16) — โหมดช่างเท่านั้น", 12f, cGrey)
                   fwPassLabel.visibility = View.GONE
                   c2.addView(fwPassLabel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
@@ -3678,6 +3684,8 @@ jobs:
                   fwRawBtn.text = if (fwRaw) "🛠  โหมดช่างเปิดอยู่ (ไม่ปลอดภัย) — แตะเพื่อปิด" else "🛠  โหมดช่าง: ใช้ไฟล์ .BIN ดิบ (ไม่ปลอดภัย — แตะเพื่อเปิด)"
                   fwRawBtn.background = rounded(if (fwRaw) cRed2 else cGrey, 16)
                   fwModeBtn.visibility = v
+                  fwCapBtn.visibility = v
+                  fwCapBtn.text = "ขนาดแพ็กเก็ต: ${FtmTune.cap} ไบต์" + (if (FtmTune.cap == 240) " (แนะนำ)" else "") + "  — แตะเพื่อเปลี่ยน"
                   fwModeBtn.text = if (BootImage.mode == 0) "รูปแบบส่ง: 1) ไฟล์ตามเดิม (แนะนำ)  — แตะเพื่อเปลี่ยน" else "รูปแบบส่ง: 2) เติม 0xFF ให้หาร 8  — แตะเพื่อเปลี่ยน"
                   fwPickBtn.text = if (fwRaw) "📂  เลือกไฟล์ .BIN / .HEX / .fwx" else "📂  เลือกไฟล์ .fwx"
                   if (!fwRaw && fwPkg == null) { fwData = null; fwFileTv.text = "ยังไม่ได้เลือกไฟล์"; fwFileInfoTv.text = "" }
@@ -4218,6 +4226,9 @@ jobs:
           }
 
           /** เตรียมไฟล์ก่อนส่ง: ตัวรับในเฟิร์มแวร์มิเตอร์ไม่ต้องการ Header — ส่งไฟล์ตามเดิม (ค่าเริ่มต้น) หรือเติม 0xFF ให้หาร 8 (ทางเลือก) */
+          /** ขนาดเฟรมสูงสุดที่ส่ง: เฟิร์มแวร์มิเตอร์ตั้งขนาดเฟรมรับไว้ 240 ไบต์ (แพ็กเก็ตที่ไม่มีฟิลด์ความยาวต้องยาวเท่านี้พอดี) */
+          object FtmTune { @Volatile var cap = 240 }
+
           object BootImage {
               /** 0 = ส่งไฟล์ตามเดิม, 1 = เติม 0xFF ให้ขนาดหาร 8 ลงตัว */
               @Volatile var mode = 0
@@ -4260,7 +4271,7 @@ jobs:
                   const val REG_MB_CTRL = 13
               }
 
-              val maxTx: Int = minOf(maxTransceive - 4, 256)
+              val maxTx: Int = minOf(maxTransceive - 4, 256, FtmTune.cap)
               var gapMs = 80L
               var ackPollMs = 10L
               var maxRetries = 50
