@@ -265,7 +265,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v44"
+                  private const val VERSION = "v45"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
@@ -3908,7 +3908,9 @@ jobs:
                       } catch (e: FtmException) {
                           runOnUiThread { fwRunning = false; fwShowError(e, "อัปเดตไม่สำเร็จ"); fwCancelBtn.visibility = View.GONE; fwGoBtn.isEnabled = true; fwLogAdd("ล้มเหลว: ${e.message} | maxTr=${fwV?.maxTransceiveLength} | trace: ${fwTraceTail()}") }
                       } catch (e: Exception) {
-                          runOnUiThread { fwRunning = false; fwSetStatus("❌", "อัปเดตไม่สำเร็จ", e.message ?: "ผิดพลาด", 2); fwCancelBtn.visibility = View.GONE; fwGoBtn.isEnabled = true }
+                          val where = e.stackTrace.take(4).joinToString(" < ") { "${it.fileName}:${it.lineNumber}" }
+                          val tr = fwTraceTail()
+                          runOnUiThread { fwRunning = false; fwSetStatus("❌", "อัปเดตไม่สำเร็จ", "${e.javaClass.simpleName}: ${e.message ?: "ผิดพลาด"}\n($where)", 2); fwCancelBtn.visibility = View.GONE; fwGoBtn.isEnabled = true; fwLogAdd("ผิดพลาด ${e.javaClass.name}: ${e.message} @ $where | maxTr=${fwV?.maxTransceiveLength} | trace: $tr") }
                       } finally {
                           pw.fill(0)
                           if (success) { try { fwV?.close() } catch (_: Exception) {}; fwV = null }
