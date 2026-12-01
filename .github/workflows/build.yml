@@ -265,7 +265,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v43"
+                  private const val VERSION = "v44"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
@@ -3663,8 +3663,15 @@ jobs:
                       try { cur.transceive(f) }
                       catch (e: java.io.IOException) { throw e }
                       catch (e: Exception) { throw java.io.IOException(e.message ?: "tag error") }
-                  }, maxTr, { fwCancel })
+                  }, maxTr, { fwCancel }, { m ->
+                      synchronized(fwTrace) {
+                          fwTrace.append(SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())).append(' ').append(m).append(" ; ")
+                          if (fwTrace.length > 3000) fwTrace.delete(0, fwTrace.length - 3000)
+                      }
+                  })
               }
+              private val fwTrace = StringBuilder()
+              private fun fwTraceTail(): String = synchronized(fwTrace) { fwTrace.toString().takeLast(1200) }
 
               /** เรียกจาก onTagDiscovered (เธรด NFC) เมื่อหน้านี้เปิดอยู่ */
               private fun fwOnTag(tag: Tag) {
@@ -3855,6 +3862,7 @@ jobs:
               }
 
               private fun fwRunUpgrade(d: ByteArray, pw: ByteArray) {
+                  synchronized(fwTrace) { fwTrace.setLength(0) }
                   if (!fwBusy.compareAndSet(false, true)) return
                   fwCancel = false
                   runOnUiThread {
@@ -3898,7 +3906,7 @@ jobs:
                               fwLogAdd("สำเร็จ")
                           }
                       } catch (e: FtmException) {
-                          runOnUiThread { fwRunning = false; fwShowError(e, "อัปเดตไม่สำเร็จ"); fwCancelBtn.visibility = View.GONE; fwGoBtn.isEnabled = true; fwLogAdd("ล้มเหลว: ${e.message}") }
+                          runOnUiThread { fwRunning = false; fwShowError(e, "อัปเดตไม่สำเร็จ"); fwCancelBtn.visibility = View.GONE; fwGoBtn.isEnabled = true; fwLogAdd("ล้มเหลว: ${e.message} | maxTr=${fwV?.maxTransceiveLength} | trace: ${fwTraceTail()}") }
                       } catch (e: Exception) {
                           runOnUiThread { fwRunning = false; fwSetStatus("❌", "อัปเดตไม่สำเร็จ", e.message ?: "ผิดพลาด", 2); fwCancelBtn.visibility = View.GONE; fwGoBtn.isEnabled = true }
                       } finally {
@@ -4435,6 +4443,7 @@ jobs:
                       val remAfter = total - pos - segLen
                       val crc = FtmCrc.crc32(seg)
                       val packets = buildSegment(seg, remAfter, pktNo, segNo, total, crc)
+                      log("seg#$segNo pos=$pos len=$segLen pk=${packets.size} first=${packets[0].size}B maxTx=$maxTx crc32=%08X".format(crc))
                       var done = false
                       while (!done) {
                           checkCancel()
@@ -4476,6 +4485,7 @@ jobs:
                           }
                           errReset()
                           val m = readMsg()
+                          log("ack raw=" + m.joinToString(" ") { "%02X".format(it) })
                           if (m.size < 2) throw FtmException("ACK สั้นเกินไป")
                           return when (m[1]) {
                               SEG_OK -> true
