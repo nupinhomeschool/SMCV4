@@ -265,7 +265,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v48"
+                  private const val VERSION = "v49"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
@@ -4531,7 +4531,7 @@ jobs:
                       val remAfter = total - pos - segLen
                       val crc = FtmCrc.crc32(seg)
                       val packets = buildSegment(seg, remAfter, pktNo, segNo, total, crc)
-                      log("seg#$segNo pos=$pos len=$segLen pk=${packets.size} first=${packets[0].size}B maxTx=$maxTx crc32=%08X".format(crc))
+                      log("seg#$segNo pos=$pos len=$segLen pk=${packets.size} first=${packets[0].size}B maxTx=$maxTx crc32=${crc.joinToString("") { "%02X".format(it) }}")
                       var done = false
                       while (!done) {
                           checkCancel()
