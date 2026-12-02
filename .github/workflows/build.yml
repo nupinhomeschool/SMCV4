@@ -280,7 +280,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v57"
+                  private const val VERSION = "v58"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
@@ -3331,7 +3331,7 @@ jobs:
                   fwCapBtn.textSize = 12f
                   fwCapBtn.visibility = View.GONE
                   c2.addView(fwCapBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
-                  fwTestBtn = pill("", true) { val o = intArrayOf(0, 100, 1000, 4000, 20000); FtmTune.testSize = o[(o.indexOf(FtmTune.testSize) + 1) % o.size]; fwApplyRawUi() }
+                  fwTestBtn = pill("", true) { val o = intArrayOf(0, 100, 1000, 4000, -1, 20000); FtmTune.testSize = o[(o.indexOf(FtmTune.testSize) + 1) % o.size]; fwApplyRawUi() }
                   fwTestBtn.background = rounded(cGrey, 16)
                   fwTestBtn.textSize = 12f
                   fwTestBtn.visibility = View.GONE
@@ -3731,7 +3731,7 @@ jobs:
                   fwTestBtn.visibility = v
                   fwPpsBtn.visibility = v
                   fwPpsBtn.text = "แบ่งเป็นล็อต: ${FtmTune.pps} แพ็กเก็ต/ล็อต" + (if (FtmTune.pps == 16) " (แนะนำ)" else "") + "  — แตะเพื่อเปลี่ยน"
-                  fwTestBtn.text = if (FtmTune.testSize == 0) "🧪 โหมดทดสอบส่งข้อมูลปลอม (ไม่ติดตั้ง): ปิด — แตะเพื่อเปลี่ยน" else "🧪 ทดสอบ: ส่งข้อมูลปลอม ${FtmTune.testSize} ไบต์ (ไม่ติดตั้ง) — แตะเพื่อเปลี่ยน"
+                  fwTestBtn.text = if (FtmTune.testSize == 0) "🧪 โหมดทดสอบส่งข้อมูลปลอม (ไม่ติดตั้ง): ปิด — แตะเพื่อเปลี่ยน" else if (FtmTune.testSize < 0) "🧪 ทดสอบอัตโนมัติ: หาขนาดสูงสุดที่มิเตอร์รับได้ (ไม่ติดตั้ง) — แตะเพื่อเปลี่ยน" else "🧪 ทดสอบ: ส่งข้อมูลปลอม ${FtmTune.testSize} ไบต์ (ไม่ติดตั้ง) — แตะเพื่อเปลี่ยน"
                   fwCapBtn.text = "ขนาดแพ็กเก็ต: ${FtmTune.cap} ไบต์" + (if (FtmTune.cap == 240) " (แนะนำ)" else "") + "  — แตะเพื่อเปลี่ยน"
                   fwModeBtn.text = if (BootImage.mode == 0) "รูปแบบส่ง: 1) ไฟล์ตามเดิม (แนะนำ)  — แตะเพื่อเปลี่ยน" else "รูปแบบส่ง: 2) เติม 0xFF ให้หาร 8  — แตะเพื่อเปลี่ยน"
                   fwPickBtn.text = if (fwRaw) "📂  เลือกไฟล์ .BIN / .HEX / .fwx" else "📂  เลือกไฟล์ .fwx"
@@ -4730,8 +4730,44 @@ jobs:
                   return BoardInfo(r[0].toInt() and 0xFF, r[1].toInt() and 0xFF, r[2].toInt() and 0xFF, r[3].toInt() and 0xFF)
               }
 
+              /** ทดสอบอัตโนมัติ: ส่งข้อมูลปลอมหลายขนาด x หลายขนาดล็อต เพื่อหาว่ามิเตอร์รับได้สูงสุดเท่าไร (ไม่ติดตั้ง เพราะ CRC16 ผิด) */
+              fun sweep(password: ByteArray, timeoutMs: Int, onStage: (String) -> Unit) {
+                  val sizes = intArrayOf(4000, 5000, 5900, 6100, 7000, 8000, 12000, 20000)
+                  val ppsList = intArrayOf(16, 4)
+                  val sb = StringBuilder()
+                  var best = 0
+                  for (size in sizes) {
+                      sb.append(size).append(": ")
+                      for (n in ppsList) {
+                          packetsPerSegment = n
+                          onStage("ทดสอบ $size ไบต์ / ล็อตละ $n แพ็กเก็ต")
+                          log("SWEEP size=$size pps=$n")
+                          var ok = false
+                          try {
+                              command(CMD_PASSWORD, password, true, timeoutMs)
+                              command(CMD_SEND_DATA, byteArrayOf(0x12, 0x34), true, timeoutMs)
+                              command(CMD_FW_UPGRADE, ByteArray(size) { 0xAA.toByte() }, true, timeoutMs, { _, _, _ -> })
+                              ok = true
+                          } catch (e: FtmException) {
+                              if (e.kind == FtmException.Kind.CANCELLED) throw e
+                              log("SWEEP fail size=$size pps=$n: ${e.message}")
+                          } catch (e: IOException) {
+                              sb.append("pps$n หลุดการเชื่อมต่อ ")
+                              log("SWEEP io size=$size pps=$n: ${e.message}")
+                              throw FtmException("ทดสอบอัตโนมัติ: สัญญาณ NFC หลุดระหว่างทดสอบ\n" + sb, FtmException.Kind.FAILED)
+                          }
+                          sb.append("pps$n ").append(if (ok) "✓ " else "✗ ")
+                          if (ok && size > best) best = size
+                          sleeper(if (ok) 400 else 1800)
+                      }
+                      sb.append("\n")
+                  }
+                  throw FtmException("ผลทดสอบอัตโนมัติ (ผ่านสูงสุด $best ไบต์)\n" + sb, FtmException.Kind.FAILED)
+              }
+
               /** ลำดับเดียวกับแอปตัวอย่าง: 0x07 รหัสผ่าน -> 0x05 CRC16 -> 0x04 ตัวเฟิร์มแวร์ */
               fun upgrade(password: ByteArray, fwRaw: ByteArray, timeoutMs: Int = 10000, onStage: (String) -> Unit, onProgress: (acked: Int, sent: Int, total: Int) -> Unit) {
+                  if (FtmTune.testSize < 0) { sweep(password, timeoutMs, onStage); return }
                   val test = FtmTune.testSize > 0
                   val fw = if (test) ByteArray(FtmTune.testSize) { 0xAA.toByte() } else BootImage.prepare(fwRaw)
                   if (test) log("TEST mode: ${fw.size} bytes, wrong CRC16 on purpose")
