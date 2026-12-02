@@ -279,7 +279,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v55"
+                  private const val VERSION = "v56"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
@@ -4735,13 +4735,29 @@ jobs:
                   val fw = if (test) ByteArray(FtmTune.testSize) { 0xAA.toByte() } else BootImage.prepare(fwRaw)
                   if (test) log("TEST mode: ${fw.size} bytes, wrong CRC16 on purpose")
                   log("image: mode=${BootImage.mode} raw=${fwRaw.size} send=${fw.size} (mod8=${fw.size % 8})")
-                  onStage("ส่งรหัสผ่านเข้าสู่โหมด Bootloader")
-                  command(CMD_PASSWORD, password, true, timeoutMs)
-                  onStage("ส่งค่า CRC16 ของไฟล์")
-                  val crc = if (test) 0x1234 else FtmCrc.crc16(fw)
-                  command(CMD_SEND_DATA, byteArrayOf((crc shr 8).toByte(), crc.toByte()), true, timeoutMs)
-                  onStage("กำลังส่งเฟิร์มแวร์")
-                  command(CMD_FW_UPGRADE, fw, true, timeoutMs, onProgress)
+                  // ถ้ามิเตอร์ยกเลิก (0x83) ให้ลดขนาดล็อตแล้วเริ่มใหม่ในการแตะเดิมอัตโนมัติ
+                  val ladder = listOf(packetsPerSegment, 12, 8, 4, 2).filter { it <= packetsPerSegment }.distinct()
+                  var lastErr: FtmException? = null
+                  for ((attempt, n) in ladder.withIndex()) {
+                      packetsPerSegment = n
+                      log("attempt#${attempt + 1} pps=$n")
+                      try {
+                          onStage(if (attempt == 0) "ส่งรหัสผ่านเข้าสู่โหมด Bootloader" else "ลองใหม่ (ล็อตละ $n แพ็กเก็ต) — ส่งรหัสผ่าน")
+                          command(CMD_PASSWORD, password, true, timeoutMs)
+                          onStage("ส่งค่า CRC16 ของไฟล์")
+                          val crc = if (test) 0x1234 else FtmCrc.crc16(fw)
+                          command(CMD_SEND_DATA, byteArrayOf((crc shr 8).toByte(), crc.toByte()), true, timeoutMs)
+                          onStage("กำลังส่งเฟิร์มแวร์" + (if (attempt > 0) " (ล็อตละ $n แพ็กเก็ต)" else ""))
+                          command(CMD_FW_UPGRADE, fw, true, timeoutMs, onProgress)
+                          return
+                      } catch (e: FtmException) {
+                          if (e.kind == FtmException.Kind.CANCELLED || e.message?.contains("0x83") != true) throw e
+                          lastErr = e
+                          log("abort 0x83 at pps=$n -> retry smaller")
+                          sleeper(1500)
+                      }
+                  }
+                  throw FtmException((lastErr?.message ?: "ACK ผิดปกติ 0x83") + " (ลองลดขนาดล็อตแล้วทุกระดับ)", FtmException.Kind.FAILED)
               }
           }
 
