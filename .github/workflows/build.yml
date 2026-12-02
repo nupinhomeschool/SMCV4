@@ -280,7 +280,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v58"
+                  private const val VERSION = "v60"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
@@ -3331,7 +3331,7 @@ jobs:
                   fwCapBtn.textSize = 12f
                   fwCapBtn.visibility = View.GONE
                   c2.addView(fwCapBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
-                  fwTestBtn = pill("", true) { val o = intArrayOf(0, 100, 1000, 4000, -1, 20000); FtmTune.testSize = o[(o.indexOf(FtmTune.testSize) + 1) % o.size]; fwApplyRawUi() }
+                  fwTestBtn = pill("", true) { val o = intArrayOf(0, 100, 1000, 4000, -1, -2, 20000); FtmTune.testSize = o[(o.indexOf(FtmTune.testSize) + 1) % o.size]; fwApplyRawUi() }
                   fwTestBtn.background = rounded(cGrey, 16)
                   fwTestBtn.textSize = 12f
                   fwTestBtn.visibility = View.GONE
@@ -3731,7 +3731,7 @@ jobs:
                   fwTestBtn.visibility = v
                   fwPpsBtn.visibility = v
                   fwPpsBtn.text = "แบ่งเป็นล็อต: ${FtmTune.pps} แพ็กเก็ต/ล็อต" + (if (FtmTune.pps == 16) " (แนะนำ)" else "") + "  — แตะเพื่อเปลี่ยน"
-                  fwTestBtn.text = if (FtmTune.testSize == 0) "🧪 โหมดทดสอบส่งข้อมูลปลอม (ไม่ติดตั้ง): ปิด — แตะเพื่อเปลี่ยน" else if (FtmTune.testSize < 0) "🧪 ทดสอบอัตโนมัติ: หาขนาดสูงสุดที่มิเตอร์รับได้ (ไม่ติดตั้ง) — แตะเพื่อเปลี่ยน" else "🧪 ทดสอบ: ส่งข้อมูลปลอม ${FtmTune.testSize} ไบต์ (ไม่ติดตั้ง) — แตะเพื่อเปลี่ยน"
+                  fwTestBtn.text = if (FtmTune.testSize == 0) "🧪 โหมดทดสอบส่งข้อมูลปลอม (ไม่ติดตั้ง): ปิด — แตะเพื่อเปลี่ยน" else if (FtmTune.testSize == -1) "🧪 ทดสอบอัตโนมัติ: หาขนาดสูงสุดที่มิเตอร์รับได้ (ไม่ติดตั้ง) — แตะเพื่อเปลี่ยน" else if (FtmTune.testSize == -2) "🧪 ทดสอบยาว: ส่งข้อมูลปลอม 30000-63000 ไบต์ (ไม่ติดตั้ง ใช้เวลาหลายนาที) — แตะเพื่อเปลี่ยน" else "🧪 ทดสอบ: ส่งข้อมูลปลอม ${FtmTune.testSize} ไบต์ (ไม่ติดตั้ง) — แตะเพื่อเปลี่ยน"
                   fwCapBtn.text = "ขนาดแพ็กเก็ต: ${FtmTune.cap} ไบต์" + (if (FtmTune.cap == 240) " (แนะนำ)" else "") + "  — แตะเพื่อเปลี่ยน"
                   fwModeBtn.text = if (BootImage.mode == 0) "รูปแบบส่ง: 1) ไฟล์ตามเดิม (แนะนำ)  — แตะเพื่อเปลี่ยน" else "รูปแบบส่ง: 2) เติม 0xFF ให้หาร 8  — แตะเพื่อเปลี่ยน"
                   fwPickBtn.text = if (fwRaw) "📂  เลือกไฟล์ .BIN / .HEX / .fwx" else "📂  เลือกไฟล์ .fwx"
@@ -4321,7 +4321,7 @@ jobs:
               val maxTx: Int = minOf(maxTransceive - 4, 256, FtmTune.cap)
               var gapMs = 80L
               var ackPollMs = 10L
-              var maxRetries = 50
+              var maxRetries = 5
               var packetsPerSegment = FtmTune.pps
 
               private var lastCmd = 0L
@@ -4572,10 +4572,13 @@ jobs:
                                   sleepGap()
                               }
                               done = waitAck(timeoutMs)
+                              // ให้เวลามิเตอร์เขียนแฟลชของล็อตนี้ให้เสร็จก่อนส่งล็อตถัดไป
+                              if (done && remAfter > 0) sleeper(150)
                           } catch (ignored: RestartSegment) {
                               // แท็กหลุด -> ส่ง segment เดิมใหม่ตั้งแต่แพ็กเก็ตแรก
                           }
-                          if (!done && ++retries >= maxRetries) throw FtmException("ส่งซ้ำครบ $maxRetries ครั้งแล้วยังไม่สำเร็จ")
+                          if (!done) log("seg#$segNo ถูกปฏิเสธ (NACK) ครั้งที่ ${retries + 1} ที่ไบต์ $pos/$total")
+                          if (!done && ++retries >= maxRetries) throw FtmException("มิเตอร์ปฏิเสธล็อต #$segNo ที่ไบต์ $pos/$total ซ้ำ $maxRetries ครั้ง (CRC ไม่ตรง)")
                       }
                       pos += segLen
                       pktNo += packets.size
@@ -4732,8 +4735,9 @@ jobs:
 
               /** ทดสอบอัตโนมัติ: ส่งข้อมูลปลอมหลายขนาด x หลายขนาดล็อต เพื่อหาว่ามิเตอร์รับได้สูงสุดเท่าไร (ไม่ติดตั้ง เพราะ CRC16 ผิด) */
               fun sweep(password: ByteArray, timeoutMs: Int, onStage: (String) -> Unit) {
-                  val sizes = intArrayOf(4000, 5000, 5900, 6100, 7000, 8000, 12000, 20000)
-                  val ppsList = intArrayOf(16, 4)
+                  val long = FtmTune.testSize == -2
+                  val sizes = if (long) intArrayOf(30000, 36000, 40000, 63000) else intArrayOf(5000, 8000, 20000)
+                  val ppsList = if (long) intArrayOf(16) else intArrayOf(16, 4)
                   val sb = StringBuilder()
                   var best = 0
                   for (size in sizes) {
@@ -4773,7 +4777,7 @@ jobs:
                   if (test) log("TEST mode: ${fw.size} bytes, wrong CRC16 on purpose")
                   log("image: mode=${BootImage.mode} raw=${fwRaw.size} send=${fw.size} (mod8=${fw.size % 8})")
                   // ถ้ามิเตอร์ยกเลิก (0x83) ให้ลดขนาดล็อตแล้วเริ่มใหม่ในการแตะเดิมอัตโนมัติ
-                  val ladder = listOf(packetsPerSegment, 12, 8, 4, 2).filter { it <= packetsPerSegment }.distinct()
+                  val ladder = listOf(packetsPerSegment, 8, 4).filter { it <= packetsPerSegment }.distinct()
                   var lastErr: FtmException? = null
                   for ((attempt, n) in ladder.withIndex()) {
                       packetsPerSegment = n
@@ -4788,9 +4792,9 @@ jobs:
                           command(CMD_FW_UPGRADE, fw, true, timeoutMs, onProgress)
                           return
                       } catch (e: FtmException) {
-                          if (e.kind == FtmException.Kind.CANCELLED || e.message?.contains("0x83") != true) throw e
+                          if (e.kind == FtmException.Kind.CANCELLED || !(e.message?.contains("0x83") == true || e.message?.contains("ปฏิเสธล็อต") == true)) throw e
                           lastErr = e
-                          log("abort 0x83 at pps=$n -> retry smaller")
+                          log("abort/NACK at pps=$n -> retry smaller")
                           sleeper(1500)
                       }
                   }
