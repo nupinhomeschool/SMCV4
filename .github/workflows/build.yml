@@ -192,85 +192,6 @@ jobs:
           import java.security.MessageDigest
           import java.util.Locale
 
-          /** วงแหวนแสดงความคืบหน้า 0-100% (ตรงกลางมีข้อความสถานะ เปอร์เซ็นต์ และจำนวน block) */
-          private class RingView(ctx: Context) : View(ctx) {
-              var pct = 0f
-              var c1 = Color.WHITE
-              var c2 = Color.WHITE
-              var cap = ""
-              var big = "0%"
-              var small = ""
-              var tfBold: Typeface = Typeface.DEFAULT_BOLD
-              var tfReg: Typeface = Typeface.DEFAULT
-
-              private val track = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val arc = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val tCap = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val tBig = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val tSmall = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val rect = RectF()
-
-              fun set(p: Float, caption: String, bigText: String, smallText: String, color1: Int, color2: Int) {
-                  pct = p.coerceIn(0f, 1f)
-                  cap = caption
-                  big = bigText
-                  small = smallText
-                  c1 = color1
-                  c2 = color2
-                  invalidate()
-              }
-
-              override fun onDraw(c: Canvas) {
-                  val w = width.toFloat()
-                  val h = height.toFloat()
-                  val s = minOf(w, h)
-                  val sw = s * 0.085f
-                  val cx = w / 2f
-                  val cy = h / 2f
-                  val r = s / 2f - sw / 2f - s * 0.03f
-                  rect.set(cx - r, cy - r, cx + r, cy + r)
-
-                  glow.style = Paint.Style.FILL
-                  glow.color = Color.argb(26, 255, 255, 255)
-                  c.drawCircle(cx, cy, r - sw / 2f, glow)
-
-                  track.style = Paint.Style.STROKE
-                  track.strokeWidth = sw
-                  track.color = Color.argb(50, 255, 255, 255)
-                  c.drawCircle(cx, cy, r, track)
-
-                  if (pct > 0f) {
-                      arc.style = Paint.Style.STROKE
-                      arc.strokeWidth = sw
-                      arc.strokeCap = Paint.Cap.ROUND
-                      arc.shader = SweepGradient(cx, cy, intArrayOf(c1, c2), floatArrayOf(0f, pct.coerceAtLeast(0.02f)))
-                      c.save()
-                      c.rotate(-90f, cx, cy)
-                      c.drawArc(rect, 0f, 360f * pct, false, arc)
-                      c.restore()
-                  }
-
-                  tCap.textAlign = Paint.Align.CENTER
-                  tCap.typeface = tfBold
-                  tCap.color = c1
-                  tCap.textSize = s * 0.066f
-                  c.drawText(cap, cx, cy - s * 0.145f, tCap)
-
-                  tBig.textAlign = Paint.Align.CENTER
-                  tBig.typeface = tfBold
-                  tBig.color = Color.WHITE
-                  tBig.textSize = s * 0.23f
-                  c.drawText(big, cx, cy + s * 0.075f, tBig)
-
-                  tSmall.textAlign = Paint.Align.CENTER
-                  tSmall.typeface = tfReg
-                  tSmall.color = Color.parseColor("#C5D5F5")
-                  tSmall.textSize = s * 0.062f
-                  c.drawText(small, cx, cy + s * 0.19f, tSmall)
-              }
-          }
-
           /**
            * หน้า 1 (อ่าน NFC): แตะมิเตอร์ -> วงแหวน % + จำนวน block -> ส่งข้อมูลเข้า Web App อัตโนมัติ
            * หน้า 2 (Web App) : SMCv4 Web App เต็มจอ มีปุ่ม "อ่าน NFC ใหม่" กลับมาหน้าแรก
@@ -280,7 +201,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v60"
+                  private const val VERSION = "v61"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
@@ -306,7 +227,7 @@ jobs:
               private lateinit var readerScreen: View
               private lateinit var webView: WebView
               private lateinit var loadBar: ProgressBar
-              private lateinit var ring: RingView
+              private lateinit var ring: LinkView
               private lateinit var tvNfc: TextView
               private lateinit var rdBar: ProgressBar
               private lateinit var rdDetail: TextView
@@ -549,83 +470,126 @@ jobs:
 
                   nfc = NfcAdapter.getDefaultAdapter(this)
                   uiIdle()
+                  restoreLast()
               }
 
               private fun glassCard(): GradientDrawable = rounded(Color.argb(40, 255, 255, 255), 22, Color.argb(80, 255, 255, 255), 1)
 
+              // =====================================================================  หน้าหลัก (เมนู) · หน้าอ่าน (แดชบอร์ด) · หน้าเครื่องมือ
+
+              private val cTeal = Color.parseColor("#2DD4BF")
+              private val cTeal2 = Color.parseColor("#0D9488")
+              private var readerPage = 0
+              private lateinit var homeView: View
+              private lateinit var readView: View
+              private lateinit var toolsView: View
+              private lateinit var homeLink: LinkView
+              private lateinit var tvHomeLast: TextView
+              private lateinit var tvNfc5: TextView
+              private lateinit var dashBox: View
+              private lateinit var dVol: TextView
+              private lateinit var dSize: TextView
+              private lateinit var dId: TextView
+              private lateinit var dUid: TextView
+              private lateinit var dFlow: Tile
+              private lateinit var dBat: Tile
+              private lateinit var dFw: Tile
+              private lateinit var dRev: Tile
+              private lateinit var dClock: Tile
+              private lateinit var dRec: Tile
+              private lateinit var dBatBar: ProgressBar
+              private lateinit var cbAutoWeb: CheckBox
+              private var lastMeter: MeterData? = null
+
+              private class Tile(val box: LinearLayout, val value: TextView, val sub: TextView)
+
+              private fun showPage(p: Int) {
+                  readerPage = p
+                  homeView.visibility = if (p == 0) View.VISIBLE else View.GONE
+                  readView.visibility = if (p == 1) View.VISIBLE else View.GONE
+                  toolsView.visibility = if (p == 2) View.VISIBLE else View.GONE
+              }
+
+              private fun navPill(text: String, onClick: () -> Unit): Button = pill(text, false, onClick).apply {
+                  textSize = 13f
+                  setPadding(dp(12), dp(7), dp(12), dp(7))
+              }
+
+              private fun menuSub(t: String): TextView = label(t, 11.5f, cMuted).apply {
+                  maxLines = 1
+                  ellipsize = android.text.TextUtils.TruncateAt.END
+              }
+
+              /** แถวเมนูแบบลิสต์: ไอคอนในวงกลมไล่สี · ชื่อเมนู · คำอธิบายสั้น · ลูกศร */
+              private fun menuItem(icon: String, title: String, sub: TextView, a1: Int, a2: Int, onClick: () -> Unit): View {
+                  val ic = TextView(this).apply {
+                      text = icon
+                      textSize = 20f
+                      gravity = Gravity.CENTER
+                      background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(a1, a2)).apply { shape = GradientDrawable.OVAL }
+                  }
+                  val col = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      addView(label(title, 15f, Color.WHITE, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                      addView(sub)
+                  }
+                  val normal = rounded(Color.argb(40, 255, 255, 255), 18, Color.argb(70, 255, 255, 255), 1)
+                  val pressed = rounded(Color.argb(95, 255, 255, 255), 18, Color.argb(150, 255, 255, 255), 1)
+                  return LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(10), dp(8), dp(12), dp(8))
+                      background = android.graphics.drawable.StateListDrawable().apply {
+                          addState(intArrayOf(android.R.attr.state_pressed), pressed)
+                          addState(intArrayOf(), normal)
+                      }
+                      isClickable = true
+                      setOnClickListener { onClick() }
+                      addView(ic, LinearLayout.LayoutParams(dp(42), dp(42)))
+                      addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
+                      addView(label("›", 24f, cMuted, true))
+                  }
+              }
+
+              private fun screenScroll(content: View): ScrollView = ScrollView(this).apply {
+                  isFillViewport = true
+                  background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(cNavy, cRoyal, cBlue))
+                  isClickable = true
+                  addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+              }
+
               private fun buildReaderScreen(): View {
+                  homeView = buildHomeView()
+                  readView = buildReadView()
+                  toolsView = buildToolsView()
+                  readView.visibility = View.GONE
+                  toolsView.visibility = View.GONE
+                  return FrameLayout(this).apply {
+                      addView(homeView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                      addView(readView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                      addView(toolsView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                  }
+              }
+
+              // ---------------------------------------------------------------  หน้าหลัก = เมนูลิสต์
+              private fun buildHomeView(): View {
                   tvNfc = label("", 12f, Color.WHITE, true)
                   tvNfc.setPadding(dp(12), dp(6), dp(12), dp(6))
 
-                  val titleCol = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      addView(label("SMCV4 Reader", 25f, Color.WHITE, true))
-                      addView(label("อ่านค่ามิเตอร์น้ำผ่าน NFC  •  ST25DV", 12f, cMuted))
-                  }
-                  val titleRow = LinearLayout(this).apply {
+                  val logo = logoImage("logo_full.png", ImageView.ScaleType.FIT_START)
+                  val head = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
-                      addView(titleCol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                      addView(logo, LinearLayout.LayoutParams(0, dp(30), 1f))
                       addView(tvNfc, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
                   }
-
-                  // ---- โลโก้บริษัท ----
-                  val logo = logoImage("logo_full.png", ImageView.ScaleType.FIT_START)
-
-                  // ---- การ์ดวงแหวนความคืบหน้า ----
-                  ring = RingView(this)
-                  ring.tfBold = tfBold
-                  ring.tfReg = tfReg
-                  rdBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
-                  rdBar.max = 100
-                  rdBar.progressDrawable = makeBar(cSky, cBlue)
-                  rdDetail = label("อ่านแล้ว 0 / 0 blocks", 13f, Color.WHITE, true)
-                  rdDetail.gravity = Gravity.CENTER
-                  rdHint = label("แตะโทรศัพท์ที่มิเตอร์ SMCV4 แล้วถือให้นิ่งจนครบ 100%", 12f, cMuted)
-                  rdHint.gravity = Gravity.CENTER
-                  val progCard = LinearLayout(this).apply {
+                  val titleCol = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      gravity = Gravity.CENTER_HORIZONTAL
-                      setPadding(dp(18), dp(18), dp(18), dp(16))
-                      background = glassCard()
-                      addView(ring, LinearLayout.LayoutParams(dp(204), dp(204)))
-                      addView(rdBar, LinearLayout.LayoutParams(MATCH_PARENT, dp(10)).apply { topMargin = dp(10) })
-                      addView(rdDetail, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-                      addView(rdHint, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+                      addView(label("SMCV4 Reader", 24f, Color.WHITE, true))
+                      addView(label("อ่านค่ามิเตอร์น้ำผ่าน NFC  •  ST25DV", 12f, cMuted))
                   }
 
-                  // ---- การ์ดข้อมูล ----
-                  valUid = label("—", 13f, Color.WHITE, true)
-                  valUid.gravity = Gravity.END
-                  valMeter = label("—", 16f, cSky, true)
-                  valMeter.gravity = Gravity.END
-                  valSize = label("—", 13f, Color.WHITE, true)
-                  valSize.gravity = Gravity.END
-                  valSend = label("ยังไม่ได้ส่ง", 13f, cMuted, true)
-                  valSend.gravity = Gravity.END
-                  valTime = label("—", 13f, Color.WHITE, true)
-                  valTime.gravity = Gravity.END
-                  val infoCard = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(dp(18), dp(10), dp(18), dp(10))
-                      background = glassCard()
-                      addView(infoRow("UID", valUid))
-                      addView(infoRow("Meter ID", valMeter))
-                      addView(infoRow("ข้อมูลที่อ่าน", valSize))
-                      addView(infoRow("เวลาที่ใช้อ่าน", valTime))
-                      addView(infoRow("ส่งเข้า Web App", valSend))
-                  }
-
-                  // ---- ตัวเลือกบันทึกไฟล์ ----
-                  cbSave = CheckBox(this)
-                  cbSave.setTextColor(Color.WHITE)
-                  cbSave.typeface = tfReg
-                  cbSave.textSize = 13f
-                  cbSave.buttonTintList = ColorStateList.valueOf(cSky)
-                  cbSave.isChecked = prefs.getBoolean("save", false)
-                  cbSave.setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("save", c).apply() }
-                  refreshSaveLabel()
-
+                  // ---- แถบสถานะงานเขียนค่า (โผล่เมื่อมีงานเขียนจาก Web App) ----
                   tvWrite = label("", 13f, Color.WHITE, true)
                   btnWc = pill("ยกเลิก", false) { cancelWriteJob(true) }
                   writeBox = LinearLayout(this).apply {
@@ -636,11 +600,322 @@ jobs:
                       addView(btnWc, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
                       visibility = View.GONE
                   }
+
+                  // ---- การ์ดหลัก: กราฟิก "แตะมิเตอร์" ----
+                  homeLink = LinkView(this).apply { compact = true; tfBold = this@MainActivity.tfBold; tfReg = this@MainActivity.tfReg }
+                  homeLink.set(LinkView.IDLE, 0f, "พร้อมอ่าน", "0%", "แตะโทรศัพท์ที่มิเตอร์ได้เลย", cSky, cBlue)
+                  val hero = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = glassCard()
+                      setPadding(dp(8), dp(8), dp(8), dp(4))
+                      isClickable = true
+                      setOnClickListener { showPage(1) }
+                      addView(homeLink, LinearLayout.LayoutParams(MATCH_PARENT, dp(112)))
+                  }
+
+                  // ---- เมนู ----
+                  tvHomeLast = menuSub("ยังไม่มีข้อมูล — แตะมิเตอร์เพื่ออ่าน")
+                  val items = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  fun add(v: View) = items.addView(v, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                  add(menuItem("📊", "ผลอ่านล่าสุด", tvHomeLast, cSky, cBlue) { showPage(1) })
+                  add(menuItem("🆕", "ลงทะเบียน / ตั้งค่ามิเตอร์ใหม่", menuSub("ตั้ง Meter ID · ขนาด · ค่า K · เวลา"), cTeal, cTeal2) { provOpenScreen() })
+                  add(menuItem("🛠", "แก้ไขค่ามิเตอร์ (Service)", menuSub("แก้ค่าในมิเตอร์ที่ใช้งานอยู่ · ย้อนกลับได้"), cAmber, Color.parseColor("#D97706")) { editResetAll(); editOpenScreen() })
+                  add(menuItem("⬆", "อัปเดตเฟิร์มแวร์ (Bootloader)", menuSub("ส่งไฟล์ .bin / .hex / .fwx ผ่าน NFC"), Color.parseColor("#A78BFA"), Color.parseColor("#6D28D9")) { fwOpenScreen() })
+                  add(menuItem("🌐", "Web App", menuSub("ดูข้อมูลบนเว็บ (ต้องใช้อินเทอร์เน็ต)"), Color.parseColor("#60A5FA"), cBlue) { openWebScreen() })
+                  add(menuItem("⚙", "เครื่องมือ & ตั้งค่า", menuSub("โหมดอ่าน · ส่งซ้ำ · ทดสอบ · เขียนค่า · บันทึกไฟล์"), Color.parseColor("#94A3B8"), Color.parseColor("#475569")) { showPage(2) })
+
+                  val footer = label("Flo Sensor Lab Co.,Ltd.  •  $VERSION", 11f, cMuted)
+                  footer.gravity = Gravity.CENTER
+
+                  val content = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(16), dp(14), dp(16), dp(14))
+                      addView(head, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                      addView(titleCol, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+                      addView(writeBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+                      addView(hero, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+                      addView(items, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+                      addView(footer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+                  }
+                  return screenScroll(content)
+              }
+
+              // ---------------------------------------------------------------  หน้าอ่าน = กราฟิกรับ-ส่ง + แดชบอร์ดค่ามิเตอร์ (ดูได้โดยไม่ต้องต่อเน็ต)
+              private fun tile(icon: String, title: String): Tile {
+                  val v = label("—", 16f, Color.WHITE, true).apply {
+                      maxLines = 1
+                      gravity = Gravity.CENTER_VERTICAL
+                      setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                  }
+                  val sub = label("", 10f, cMuted).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = rounded(Color.argb(38, 255, 255, 255), 16, Color.argb(70, 255, 255, 255), 1)
+                      setPadding(dp(10), dp(8), dp(10), dp(8))
+                      addView(label("$icon $title", 10.5f, cSky, true).apply { maxLines = 1 })
+                      addView(v, LinearLayout.LayoutParams(MATCH_PARENT, dp(26)).apply { topMargin = dp(2) })
+                      addView(sub)
+                  }
+                  return Tile(box, v, sub)
+              }
+
+              private fun buildReadView(): View {
+                  tvNfc5 = label("", 12f, Color.WHITE, true)
+                  tvNfc5.setPadding(dp(12), dp(6), dp(12), dp(6))
+                  val back = navPill("‹  เมนู") { showPage(0) }
+                  val head = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      addView(back, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                      addView(label("อ่านมิเตอร์", 19f, Color.WHITE, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
+                      addView(tvNfc5, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                  }
+
+                  ring = LinkView(this).apply { tfBold = this@MainActivity.tfBold; tfReg = this@MainActivity.tfReg }
+                  rdBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+                  rdBar.max = 100
+                  rdDetail = label("อ่านแล้ว 0 / 0 blocks", 12.5f, Color.WHITE, true)
+                  rdDetail.gravity = Gravity.CENTER
+                  rdHint = label("แตะโทรศัพท์ที่มิเตอร์ SMCV4 แล้วถือให้นิ่งจนครบ 100%", 11.5f, cMuted)
+                  rdHint.gravity = Gravity.CENTER
+                  val ringCard = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = glassCard()
+                      setPadding(dp(8), dp(8), dp(8), dp(10))
+                      addView(ring, LinearLayout.LayoutParams(MATCH_PARENT, dp(290)))
+                      addView(rdDetail, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+                      addView(rdHint, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(2) })
+                  }
+
+                  // ---- การ์ดหน้าปัดมิเตอร์ (จอ LCD จำลอง) ----
+                  dSize = label("— mm", 12f, Color.WHITE, true).apply {
+                      setPadding(dp(10), dp(3), dp(10), dp(3))
+                      background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(cTeal2, cBlue)).apply { cornerRadius = dp(12).toFloat() }
+                  }
+                  val capRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      addView(label("SMCV.4  •  METER ID", 11f, cMuted, true).apply { letterSpacing = 0.12f }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                      addView(dSize, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                  }
+                  dVol = TextView(this).apply {
+                      typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                      setTextColor(Color.parseColor("#1D2B1D"))
+                      textSize = 30f
+                      maxLines = 1
+                      gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                      setAutoSizeTextTypeUniformWithConfiguration(16, 32, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                  }
+                  val unit = label("m³", 15f, Color.parseColor("#1D2B1D"), true)
+                  val lcd = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor("#DCE6C0"), Color.parseColor("#B8C79A"))).apply {
+                          cornerRadius = dp(12).toFloat()
+                          setStroke(dp(2), Color.parseColor("#0A2A5E"))
+                      }
+                      setPadding(dp(12), dp(6), dp(12), dp(6))
+                      addView(dVol, LinearLayout.LayoutParams(0, dp(44), 1f))
+                      addView(unit, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
+                  }
+                  dId = label("—", 20f, Color.WHITE, true).apply { letterSpacing = 0.1f }
+                  dUid = label("", 10f, cMuted).apply { maxLines = 1; gravity = Gravity.END }
+                  val idRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      addView(dId, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                      addView(dUid, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                  }
+                  val meterCard = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = glassCard()
+                      setPadding(dp(14), dp(10), dp(14), dp(10))
+                      addView(capRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                      addView(lcd, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                      addView(idRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                  }
+
+                  // ---- ช่องค่าต่าง ๆ 3 x 2 ----
+                  dFlow = tile("💧", "อัตราไหล")
+                  dBat = tile("🔋", "แบตเตอรี่")
+                  dFw = tile("🔖", "เฟิร์มแวร์")
+                  dRev = tile("↩", "ไหลย้อน")
+                  dClock = tile("🕒", "เวลามิเตอร์")
+                  dRec = tile("📝", "บันทึกล่าสุด")
+                  dBatBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; progressDrawable = makeBar(cGreen, cGreen2) }
+                  dBat.box.addView(dBatBar, LinearLayout.LayoutParams(MATCH_PARENT, dp(4)).apply { topMargin = dp(3) })
+                  fun trio(a: Tile, b: Tile, c: Tile) = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      addView(a.box, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                      addView(b.box, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+                      addView(c.box, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+                  }
+                  val grid = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      addView(trio(dFlow, dBat, dFw), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                      addView(trio(dRev, dClock, dRec), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                  }
+
+                  // ---- เวลาอ่าน / สถานะส่งเข้า Web App ----
+                  valUid = label("—", 13f, Color.WHITE, true)      // เก็บค่าไว้ใช้ภายใน (ไม่แสดงซ้ำ: มี UID ในการ์ดหน้าปัดแล้ว)
+                  valMeter = label("—", 16f, cSky, true)
+                  valSize = label("—", 13f, Color.WHITE, true)
+                  valSend = label("ยังไม่ได้ส่ง", 11.5f, cMuted, true)
+                  valTime = label("—", 11.5f, Color.WHITE, true)
+                  fun foot(cap: String, v: TextView) = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      addView(label(cap, 10f, cMuted))
+                      addView(v)
+                  }
+                  val footRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      background = rounded(Color.argb(28, 255, 255, 255), 14, Color.argb(50, 255, 255, 255), 1)
+                      setPadding(dp(12), dp(7), dp(12), dp(7))
+                      addView(foot("เวลาที่ใช้อ่าน", valTime), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                      addView(foot("ส่งเข้า Web App", valSend), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.3f).apply { marginStart = dp(8) })
+                  }
+                  val btnWeb = pill("🌐  เปิด Web App", true) { openWebScreen() }
+                  val btnHome = pill("☰  เมนูหลัก", false) { showPage(0) }
+                  val btnRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      addView(btnWeb, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.4f).apply { marginEnd = dp(8) })
+                      addView(btnHome, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                  }
+                  val offline = label("ข้อมูลชุดนี้อ่านตรงจากมิเตอร์ ดูได้โดยไม่ต้องใช้อินเทอร์เน็ต", 10.5f, cMuted).apply { gravity = Gravity.CENTER }
+                  dashBox = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      visibility = View.GONE
+                      addView(meterCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                      addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                      addView(footRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                      addView(btnRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+                      addView(offline, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+                  }
+
+                  val content = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(16), dp(14), dp(16), dp(14))
+                      addView(head, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                      addView(ringCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+                      addView(dashBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                  }
+                  return screenScroll(content)
+              }
+
+              private fun setRingMode(compact: Boolean) {
+                  ring.compact = compact
+                  val lp = ring.layoutParams
+                  lp.height = dp(if (compact) 112 else 290)
+                  ring.layoutParams = lp
+              }
+
+              private fun volSpan(digits: String?): CharSequence {
+                  if (digits == null) return "— — —"
+                  val ip = digits.substring(0, 7)
+                  val dec = digits.substring(7)
+                  val nz = ip.indexOfFirst { it != '0' }.let { if (it < 0) 6 else it.coerceAtMost(6) }
+                  val sb = android.text.SpannableStringBuilder(ip + "." + dec)
+                  sb.setSpan(android.text.style.ForegroundColorSpan(Color.argb(70, 29, 43, 29)), 0, nz, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                  return sb
+              }
+
+              private fun fillDash(d: MeterData?) {
+                  if (d == null) { dashBox.visibility = View.GONE; return }
+                  dashBox.visibility = View.VISIBLE
+                  dVol.text = volSpan(d.volDigits)
+                  dSize.text = if (d.sizeMm > 0) "${d.sizeMm} mm" else "— mm"
+                  dId.text = d.id
+                  dUid.text = if (d.uid.isNotEmpty()) "UID " + d.uid else ""
+
+                  dFlow.value.text = d.flow?.let { "$it L/h" } ?: "—"
+                  dFlow.sub.text = when {
+                      !d.hasLatest -> "ไม่ได้อ่านช่วงนี้"
+                      d.flow == null -> "อ่านไม่ได้"
+                      d.flow == 0 -> "ไม่มีน้ำไหล"
+                      else -> "มีน้ำไหล"
+                  }
+
+                  val v = d.volt
+                  if (v == null) {
+                      dBat.value.text = "—"
+                      dBat.value.setTextColor(Color.WHITE)
+                      dBat.sub.text = if (d.hasLatest) "อ่านแรงดันไม่ได้" else "ไม่ได้อ่านช่วงนี้"
+                      dBatBar.progress = 0
+                  } else {
+                      val low = v < 2.55
+                      dBat.value.text = String.format(Locale.US, "%.2f V", v)
+                      dBat.value.setTextColor(if (low) cAmber else cGreen)
+                      dBat.sub.text = if (low) "ต่ำ · จอ LCD ดับ" else "ปกติ"
+                      dBatBar.progressDrawable = makeBar(if (low) cAmber else cGreen, if (low) cAmber else cGreen2)
+                      dBatBar.progress = ((v - 2.0) / 1.6 * 100).toInt().coerceIn(4, 100)
+                  }
+
+                  dFw.value.text = d.fw
+                  dFw.sub.text = when {
+                      d.fw.startsWith("v") -> "จาก NFC Addr 180"
+                      d.fw == "—" -> "ไม่ได้อ่านช่วงนี้"
+                      else -> "ตั้งตอนลงทะเบียน"
+                  }
+
+                  dRev.value.text = if (d.revUnused) "ไม่ใช้งาน" else if (d.revDigits != null) d.revText() else "—"
+                  dRev.sub.text = if (d.revUnused) "ไม่มีการไหลย้อน" else if (d.revDigits != null) "ปริมาตรไหลย้อน" else if (!d.hasLatest) "ไม่ได้อ่านช่วงนี้" else ""
+
+                  val ck = d.clock?.split("  ")
+                  dClock.value.text = ck?.getOrNull(0) ?: "—"
+                  dClock.sub.text = ck?.getOrNull(1) ?: "ไม่ได้อ่านช่วงนี้"
+
+                  dRec.value.text = d.recTime ?: "—"
+                  dRec.sub.text = if (d.hasLatest) (d.recDate ?: "—") + " · เหตุการณ์ ${d.event}" else "ไม่ได้อ่านช่วงนี้"
+              }
+
+              private fun updateHomeLast(d: MeterData) {
+                  val t = SimpleDateFormat("HH:mm dd/MM", Locale.US).format(Date(d.readAt))
+                  tvHomeLast.text = if (d.volDigits != null) "${d.id} · ${d.volText()} m³ · อ่านเมื่อ $t" else "${d.id} · อ่านเมื่อ $t"
+              }
+
+              /** แสดงผลอ่านล่าสุด (จากที่เพิ่งอ่านเสร็จ หรือที่จำไว้จากครั้งก่อนตอนเปิดแอป) */
+              private fun restoreLast() {
+                  val d = prefs.getString("last_meter", null)?.let { MeterData.fromJson(it) } ?: return
+                  lastMeter = d
+                  updateHomeLast(d)
+                  fillDash(d)
+                  setRingMode(true)
+                  val t = SimpleDateFormat("HH:mm  dd/MM/yyyy", Locale.US).format(Date(d.readAt))
+                  ring.set(LinkView.IDLE, 0f, "ผลอ่านล่าสุด", "", "อ่านเมื่อ $t", cSky, cBlue)
+                  rdDetail.text = "แตะโทรศัพท์ที่มิเตอร์เพื่ออ่านใหม่"
+                  rdHint.text = "ข้อมูลที่แสดงเป็นของการอ่านครั้งล่าสุด"
+              }
+
+              // ---------------------------------------------------------------  หน้าเครื่องมือ & ตั้งค่า (ของเดิมที่ไม่ได้ใช้บ่อย)
+              private fun buildToolsView(): View {
+                  val back = navPill("‹  เมนู") { showPage(0) }
+                  val head = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      addView(back, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                      addView(label("เครื่องมือ & ตั้งค่า", 19f, Color.WHITE, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
+                  }
+                  fun section(t: String) = label(t, 12f, cSky, true)
+
+                  cbSave = CheckBox(this)
+                  cbSave.setTextColor(Color.WHITE)
+                  cbSave.typeface = tfReg
+                  cbSave.textSize = 13f
+                  cbSave.buttonTintList = ColorStateList.valueOf(cSky)
+                  cbSave.isChecked = prefs.getBoolean("save", false)
+                  cbSave.setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("save", c).apply() }
+                  refreshSaveLabel()
+
+                  cbAutoWeb = CheckBox(this)
+                  cbAutoWeb.setTextColor(Color.WHITE)
+                  cbAutoWeb.typeface = tfReg
+                  cbAutoWeb.textSize = 13f
+                  cbAutoWeb.buttonTintList = ColorStateList.valueOf(cSky)
+                  cbAutoWeb.text = "เปิด Web App อัตโนมัติหลังอ่านเสร็จ (ปิดไว้ = ดูผลในแอปก่อน)"
+                  cbAutoWeb.isChecked = prefs.getBoolean("autoweb", false)
+                  cbAutoWeb.setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("autoweb", c).apply() }
+
                   val btnWriteTab = pill("✍  เขียนค่าลงมิเตอร์  (K · ทิศทาง · ช่วงบันทึก · เวลา)", false) { openWriteTab() }
-                  val btnProv = pill("🆕  ลงทะเบียน / ตั้งค่ามิเตอร์ใหม่", true) { provOpenScreen() }
-                  val btnEdit = pill("🛠  แก้ไขค่ามิเตอร์ที่ใช้งานอยู่  (Service)", false) { editResetAll(); editOpenScreen() }
-                  val btnFw = pill("⬆  อัปเดตเฟิร์มแวร์  (Bootloader)", false) { fwOpenScreen() }
-                  btnProv.textSize = 16f
                   val btnCam = pill("📷  ถ่ายหน้าปัดมิเตอร์", true) { openCamera() }
                   val btnPick = pill("🖼 เลือกรูป", false) { openGallery() }
                   val camBtns = LinearLayout(this).apply {
@@ -676,61 +951,45 @@ jobs:
                       orientation = LinearLayout.VERTICAL
                       addView(camBtns, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
                       addView(modeRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
-                  addView(slotRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+                      addView(slotRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
                   }
                   refreshSlotLabel()
                   btnMode = pill("", false) { toggleMode() }
                   refreshModeLabel()
 
-                  // ---- ปุ่ม ----
-                  val row1 = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      addView(pill("Web App", true) { openWebScreen() },
-                          LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-                      addView(pill("ตั้งค่าอ่าน", false) { showSettings() },
-                          LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                  }
+                  val btnSettings = pill("ตั้งค่าอ่าน", false) { showSettings() }
                   val row2 = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      addView(pill("ส่งซ้ำ", false) { resend() },
-                          LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-                      addView(pill("ทดสอบ", false) { runTest() },
-                          LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                      addView(pill("ส่งซ้ำ", false) { resend() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+                      addView(pill("ทดสอบ", false) { runTest() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                   }
 
                   val footer = label("Flo Sensor Lab Co.,Ltd.  •  $VERSION", 11f, cMuted)
                   footer.gravity = Gravity.CENTER
 
+                  fun lp(top: Int) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) }
                   val content = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(dp(18), dp(16), dp(18), dp(20))
-                      addView(logo, LinearLayout.LayoutParams(MATCH_PARENT, dp(34)))
-                      addView(titleRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
-                      addView(writeBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-                      addView(btnProv, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
-                      addView(btnEdit, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
-                      addView(btnFw, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
-                      addView(progCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
-                      addView(infoCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
-                      addView(cbSave, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-                      addView(camRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-                      addView(btnMode, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-                      addView(row1, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-                      addView(row2, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
-                      addView(btnWriteTab, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
-                      addView(footer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+                      setPadding(dp(16), dp(14), dp(16), dp(16))
+                      addView(head, lp(0))
+                      addView(section("การอ่าน"), lp(16))
+                      addView(btnMode, lp(8))
+                      addView(btnSettings, lp(8))
+                      addView(cbSave, lp(6))
+                      addView(cbAutoWeb, lp(2))
+                      addView(camRow, lp(8))
+                      addView(section("การส่งข้อมูล"), lp(14))
+                      addView(row2, lp(8))
+                      addView(section("เขียนค่า"), lp(14))
+                      addView(btnWriteTab, lp(8))
+                      addView(footer, lp(18))
                   }
-                  return ScrollView(this).apply {
-                      isFillViewport = true
-                      background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(cNavy, cRoyal, cBlue))
-                      isClickable = true
-                      addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-                  }
+                  return screenScroll(content)
               }
 
               @SuppressLint("SetJavaScriptEnabled")
               private fun buildWebScreen(): View {
-                  val back = pill("←  อ่าน NFC ใหม่", true) { showReaderScreen() }
+                  val back = pill("☰  เมนูหลัก", true) { showReaderScreen() }
                   back.textSize = 13f
                   back.setPadding(dp(14), dp(8), dp(14), dp(8))
                   val reload = pill("↻", false) { reloadWeb() }
@@ -861,6 +1120,8 @@ jobs:
                   if (editOpen) { editClose(); return }
                   if (readerScreen.visibility == View.GONE) {
                       if (webView.canGoBack()) webView.goBack() else showReaderScreen()
+                  } else if (readerPage != 0) {
+                      showPage(0)
                   } else {
                       super.onBackPressed()
                   }
@@ -881,7 +1142,7 @@ jobs:
                   val mode = effectiveMode()
                   val start = cfgInt("start", 0)
                   val len = cfgInt("len", 8192)
-                  runOnUiThread { showReaderScreen(); uiReading() }
+                  runOnUiThread { readerScreen.visibility = View.VISIBLE; showPage(1); uiReading() }
                   try {
                       val onProg: (Int, Int) -> Unit = { done, total ->
                           val sec = (SystemClock.elapsedRealtime() - t0) / 1000.0
@@ -947,13 +1208,18 @@ jobs:
                               else -> "${res.range.size} bytes (Addr ${res.start}–${res.start + res.range.size - 1})"
                           }
                           uiDone(res.bad.size, res.range.size, sec)
+                          val md = MeterParse.parse(res.full, res.uid) { x, y -> covers(rr, x, y) }
+                          lastMeter = md
+                          prefs.edit().putString("last_meter", md.toJson().toString()).apply()
+                          fillDash(md)
+                          updateHomeLast(md)
                       uiVerifyNote(mode, ver, escalated)
                       val v2 = ver
                       if (v2 != null && v2.confirmed && !v2.suspect) prefs.edit().putString("lv_" + res.uid, QuickVerify.volDigits(res.full)).apply()
-                          if (pageLoaded) push(json) else setSendStatus("รอหน้าเว็บโหลดเสร็จ...", true)
+                          if (pageLoaded) push(json) else setSendStatus("รอหน้าเว็บโหลด (ออฟไลน์ก็ดูข้อมูลในแอปได้)", true)
                           if (cbSave.isChecked) saveDump(if ((mode == "quick" && !escalated) || mode == "bench") res.full.copyOf(hexEnd) else res.range)   // บันทึกไฟล์เฉพาะเมื่อติ๊กเลือกไว้
                           val t = token
-                          handler.postDelayed({ if (t == token && !reading) openWebScreen() }, if (mode == "quick") 500L else 1100L)
+                          if (mode == "bench" || prefs.getBoolean("autoweb", false)) handler.postDelayed({ if (t == token && !reading) openWebScreen() }, if (mode == "quick") 500L else 1100L)
                       }
                   } catch (e: Exception) {
                       val msg = e.message ?: e.toString()
@@ -1167,7 +1433,8 @@ jobs:
               private fun fmt(v: Double, digits: Int = 1): String = String.format(Locale.US, "%." + digits + "f", v)
 
               private fun uiIdle() {
-                  ring.set(0f, "พร้อมอ่าน", "0%", "แตะมิเตอร์ได้เลย", cSky, cBlue)
+                  setRingMode(false)
+                  ring.set(LinkView.IDLE, 0f, "พร้อมอ่าน", "0%", "แตะมิเตอร์ได้เลย", cSky, cBlue)
                   setBar(cSky, cBlue, 0)
                   rdDetail.text = "อ่านแล้ว 0 / 0 blocks"
                   rdHint.text = "แตะโทรศัพท์ที่มิเตอร์ SMCV4 แล้วถือให้นิ่งจนครบ 100%"
@@ -1176,7 +1443,9 @@ jobs:
               private fun uiReading() {
                   token++
                   attemptNo = 1
-                  ring.set(0f, "กำลังอ่าน", "0%", "กำลังเชื่อมต่อชิป", cSky, cBlue)
+                  setRingMode(false)
+                  dashBox.visibility = View.GONE
+                  ring.set(LinkView.ACTIVE, 0f, "กำลังอ่าน", "0%", "กำลังเชื่อมต่อชิป", cSky, cBlue)
                   setBar(cSky, cBlue, 0)
                   rdDetail.text = "กำลังเชื่อมต่อชิป..."
                   rdHint.text = "อย่าเอาโทรศัพท์ออกจากมิเตอร์จนกว่าจะครบ 100%"
@@ -1191,7 +1460,7 @@ jobs:
 
               private fun uiProgress(done: Int, total: Int, sec: Double) {
                   val pct = if (total > 0) done * 100 / total else 0
-                  ring.set(pct / 100f, "กำลังอ่าน", "$pct%", "$done / $total blocks", cSky, cBlue)
+                  ring.set(LinkView.ACTIVE, pct / 100f, "กำลังอ่าน", "$pct%", "$done / $total blocks", cSky, cBlue)
                   rdBar.progress = pct
                   rdDetail.text = "อ่านแล้ว $done / $total blocks  •  ${fmt(sec)} วินาที" + (if (attemptNo > 1) "  •  ตรวจยืนยันครั้งที่ $attemptNo" else "")
                   valTime.text = "${fmt(sec)} วินาที ..."
@@ -1216,7 +1485,8 @@ jobs:
               private fun uiDone(bad: Int, bytes: Int, sec: Double) {
                   val speed = if (sec > 0.0) fmt(bytes / 1024.0 / sec) + " KB/s" else ""
                   valTime.text = fmt(sec, 2) + " วินาที" + (if (speed.isNotEmpty()) "  ($speed)" else "")
-                  ring.set(1f, "อ่านสำเร็จ", "100%", "ใช้เวลา ${fmt(sec)} วินาที", cGreen, cGreen2)
+                  setRingMode(true)
+                  ring.set(LinkView.DONE, 1f, "อ่านสำเร็จ", "100%", "ใช้เวลา ${fmt(sec)} วินาที", cGreen, cGreen2)
                   setBar(cGreen, cGreen2, 100)
                   rdHint.text = "อ่านครบใน ${fmt(sec)} วินาที" +
                       (if (bad > 0) "  •  อ่านไม่ได้ $bad blocks (เติมเป็น 00)" else "") +
@@ -1225,7 +1495,8 @@ jobs:
               }
 
               private fun uiError(msg: String) {
-                  ring.set(1f, "ผิดพลาด", "!", "ลองแตะใหม่อีกครั้ง", cRed, cRed2)
+                  setRingMode(false)
+                  ring.set(LinkView.ERROR, 1f, "ผิดพลาด", "", "ลองแตะใหม่อีกครั้ง", cRed, cRed2)
                   setBar(cRed, cRed2, 100)
                   rdDetail.text = msg
                   rdHint.text = "ลองแตะใหม่ และถือโทรศัพท์ให้นิ่งจนครบ 100%"
@@ -1248,6 +1519,7 @@ jobs:
                       !a.isEnabled -> { tvNfc.text = "NFC ปิดอยู่"; tvNfc.background = rounded(Color.parseColor("#B45309"), 20) }
                       else -> { tvNfc.text = "●  NFC พร้อม"; tvNfc.background = rounded(cBlue, 20, Color.argb(120, 255, 255, 255), 1) }
                   }
+                  if (::tvNfc5.isInitialized) { tvNfc5.text = tvNfc.text; tvNfc5.background = tvNfc.background.constantState?.newDrawable()?.mutate() }
                   if (::tvNfc2.isInitialized) { tvNfc2.text = tvNfc.text; tvNfc2.background = tvNfc.background.constantState?.newDrawable()?.mutate() }
                   if (::tvNfc4.isInitialized) { tvNfc4.text = tvNfc.text; tvNfc4.background = tvNfc.background.constantState?.newDrawable()?.mutate() }
                   if (::tvNfc3.isInitialized) { tvNfc3.text = tvNfc.text; tvNfc3.background = tvNfc.background.constantState?.newDrawable()?.mutate() }
@@ -1262,6 +1534,7 @@ jobs:
 
               private fun showReaderScreen() {
                   readerScreen.visibility = View.VISIBLE
+                  showPage(0)
               }
 
               private fun openWebScreen() {
@@ -5106,6 +5379,417 @@ jobs:
                       if (nv <= cv) return "เวอร์ชันในไฟล์ (${pkg.header.ver}) ไม่ใหม่กว่าที่มิเตอร์ใช้อยู่ ($currentVer)"
                   }
                   return null
+              }
+          }
+          EOF_FILE
+          cat > 'app/src/main/java/com/example/smcv4reader/MeterUi.kt' << 'EOF_FILE'
+          package com.example.smcv4reader
+
+          import android.content.Context
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.DashPathEffect
+          import android.graphics.LinearGradient
+          import android.graphics.Paint
+          import android.graphics.Path
+          import android.graphics.RectF
+          import android.graphics.Shader
+          import android.graphics.Typeface
+          import android.os.SystemClock
+          import android.view.View
+          import org.json.JSONObject
+          import java.util.Locale
+          import kotlin.math.PI
+          import kotlin.math.sin
+
+          /**
+           * กราฟิกการเชื่อมต่อ  มือถือ ⇄ มิเตอร์  (วาดด้วยโค้ด ไม่ใช้รูป)
+           *  - แพ็กเก็ตวิ่งไปมา: คำสั่งจากมือถือ → มิเตอร์ และข้อมูลจากมิเตอร์ → มือถือ
+           *  - คลื่น NFC กระเพื่อมที่ปลายทั้งสองข้าง
+           *  - เปอร์เซ็นต์ความคืบหน้า + แถบ (โหมดเต็ม) หรือบรรทัดสรุปสั้น ๆ (โหมด compact)
+           */
+          class LinkView(ctx: Context) : View(ctx) {
+              companion object {
+                  const val IDLE = 0
+                  const val ACTIVE = 1
+                  const val DONE = 2
+                  const val ERROR = 3
+              }
+
+              var kind = IDLE
+              var compact = false
+              var pct = 0f
+              var c1 = Color.parseColor("#38BDF8")
+              var c2 = Color.parseColor("#2563EB")
+              var cap = ""
+              var big = "0%"
+              var small = ""
+              var tfBold: Typeface = Typeface.DEFAULT_BOLD
+              var tfReg: Typeface = Typeface.DEFAULT
+
+              private val dm = ctx.resources.displayMetrics
+              private fun dp(v: Float): Float = v * dm.density
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val rect = RectF()
+              private val path = Path()
+
+              fun set(k: Int, prog: Float, caption: String, bigText: String, smallText: String, color1: Int, color2: Int) {
+                  kind = k
+                  pct = prog.coerceIn(0f, 1f)
+                  cap = caption
+                  big = bigText
+                  small = smallText
+                  c1 = color1
+                  c2 = color2
+                  invalidate()
+              }
+
+              private fun al(color: Int, a: Float): Int =
+                  Color.argb((a.coerceIn(0f, 1f) * 255).toInt(), Color.red(color), Color.green(color), Color.blue(color))
+
+              override fun onDraw(c: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (w <= 0f || h <= 0f) return
+                  val now = SystemClock.uptimeMillis() / 1000f
+                  val topH = if (compact) h * 0.62f else h * 0.47f
+                  val cy = topH / 2f
+                  val s = minOf(topH * 0.86f, w * 0.22f)
+                  val cxL = w * 0.13f
+                  val cxR = w * 0.87f
+                  val x1 = cxL + s * 0.44f
+                  val x2 = cxR - s * 0.60f
+                  val yUp = cy - s * 0.13f
+                  val yDn = cy + s * 0.13f
+                  val running = kind == ACTIVE
+                  val idle = kind == IDLE
+
+                  // ---- ช่องสัญญาณ (2 เลน) ----
+                  p.style = Paint.Style.STROKE
+                  p.strokeWidth = dp(2f)
+                  p.strokeCap = Paint.Cap.ROUND
+                  when (kind) {
+                      DONE -> { p.pathEffect = null; p.color = al(c1, 0.85f) }
+                      ERROR -> { p.pathEffect = DashPathEffect(floatArrayOf(dp(4f), dp(6f)), 0f); p.color = al(c1, 0.9f) }
+                      else -> { p.pathEffect = DashPathEffect(floatArrayOf(dp(5f), dp(5f)), 0f); p.color = Color.argb(70, 255, 255, 255) }
+                  }
+                  c.drawLine(x1, yUp, x2, yUp, p)
+                  c.drawLine(x1, yDn, x2, yDn, p)
+                  p.pathEffect = null
+
+                  // ---- แพ็กเก็ตวิ่งรับ-ส่ง ----
+                  if (running || idle) {
+                      val sp = if (running) 0.80f else 0.22f
+                      val n = 5
+                      for (i in 0 until n) {
+                          // ข้อมูลจากมิเตอร์ → มือถือ (วิ่งไปทางซ้าย)
+                          val f = (now * sp + i / n.toFloat()) % 1f
+                          val x = x2 - (x2 - x1) * f
+                          val a = sin(PI * f).toFloat() * (if (running) 1f else 0.5f)
+                          p.style = Paint.Style.FILL
+                          p.color = al(c1, a)
+                          rect.set(x - dp(9f), yUp - dp(3.5f), x + dp(9f), yUp + dp(3.5f))
+                          c.drawRoundRect(rect, dp(3.5f), dp(3.5f), p)
+                          // คำสั่งจากมือถือ → มิเตอร์ (วิ่งไปทางขวา)
+                          val f2 = (now * sp * 0.85f + i / n.toFloat() + 0.33f) % 1f
+                          val xx = x1 + (x2 - x1) * f2
+                          val a2 = sin(PI * f2).toFloat() * (if (running) 0.9f else 0.45f)
+                          p.color = al(Color.WHITE, a2)
+                          rect.set(xx - dp(3.5f), yDn - dp(3.5f), xx + dp(3.5f), yDn + dp(3.5f))
+                          c.drawRoundRect(rect, dp(2f), dp(2f), p)
+                      }
+                  }
+
+                  // ---- คลื่น NFC ที่มือถือ (และที่มิเตอร์ขณะอ่าน) ----
+                  if (running || idle) {
+                      val ws = if (running) 0.95f else 0.35f
+                      p.style = Paint.Style.STROKE
+                      p.strokeWidth = s * 0.04f
+                      p.strokeCap = Paint.Cap.ROUND
+                      for (k in 0 until 3) {
+                          val ph = (now * ws + k / 3f) % 1f
+                          val r = s * 0.10f + ph * s * 0.42f
+                          p.color = al(c1, (1f - ph) * 0.85f)
+                          rect.set(cxL + s * 0.30f - r, cy - r, cxL + s * 0.30f + r, cy + r)
+                          c.drawArc(rect, -42f, 84f, false, p)
+                          if (running) {
+                              val r2 = s * 0.10f + ((1f - ph)) * s * 0.30f
+                              p.color = al(c1, ph * 0.7f)
+                              rect.set(cxR - s * 0.52f - r2, cy - r2, cxR - s * 0.52f + r2, cy + r2)
+                              c.drawArc(rect, 138f, 84f, false, p)
+                          }
+                      }
+                  }
+
+                  // ---- ไอคอน ----
+                  drawPhone(c, cxL, cy, s, now)
+                  drawMeter(c, cxR, cy, s)
+
+                  // ---- ตราสถานะกลางช่อง ----
+                  val mx = (x1 + x2) / 2f
+                  if (kind == DONE) {
+                      p.style = Paint.Style.FILL
+                      p.color = c1
+                      c.drawCircle(mx, cy, s * 0.24f, p)
+                      p.style = Paint.Style.STROKE
+                      p.strokeWidth = s * 0.055f
+                      p.strokeCap = Paint.Cap.ROUND
+                      p.strokeJoin = Paint.Join.ROUND
+                      p.color = Color.WHITE
+                      path.reset()
+                      path.moveTo(mx - s * 0.11f, cy + s * 0.0f)
+                      path.lineTo(mx - s * 0.03f, cy + s * 0.08f)
+                      path.lineTo(mx + s * 0.12f, cy - s * 0.09f)
+                      c.drawPath(path, p)
+                  } else if (kind == ERROR) {
+                      p.style = Paint.Style.FILL
+                      p.color = c1
+                      c.drawCircle(mx, cy, s * 0.24f, p)
+                      p.color = Color.WHITE
+                      p.textAlign = Paint.Align.CENTER
+                      p.typeface = tfBold
+                      p.textSize = s * 0.34f
+                      c.drawText("!", mx, cy + s * 0.12f, p)
+                  }
+
+                  // ---- ข้อความ / แถบความคืบหน้า ----
+                  p.style = Paint.Style.FILL
+                  p.textAlign = Paint.Align.CENTER
+                  if (!compact) {
+                      p.typeface = tfBold
+                      p.color = c1
+                      p.textSize = h * 0.062f
+                      c.drawText(cap, w / 2f, topH + h * 0.115f, p)
+
+                      p.color = Color.WHITE
+                      p.textSize = h * 0.19f
+                      c.drawText(big, w / 2f, topH + h * 0.325f, p)
+
+                      p.typeface = tfReg
+                      p.color = Color.parseColor("#C5D5F5")
+                      p.textSize = h * 0.056f
+                      c.drawText(small, w / 2f, topH + h * 0.425f, p)
+
+                      val bl = w * 0.06f
+                      val br = w * 0.94f
+                      val bt = h - dp(15f)
+                      val bb = bt + dp(7f)
+                      p.color = Color.argb(60, 255, 255, 255)
+                      rect.set(bl, bt, br, bb)
+                      c.drawRoundRect(rect, dp(4f), dp(4f), p)
+                      if (pct > 0f) {
+                          val fr = bl + (br - bl) * pct
+                          p.shader = LinearGradient(bl, 0f, br, 0f, c1, c2, Shader.TileMode.CLAMP)
+                          rect.set(bl, bt, maxOf(fr, bl + dp(7f)), bb)
+                          c.drawRoundRect(rect, dp(4f), dp(4f), p)
+                          p.shader = null
+                      }
+                  } else {
+                      val yl = topH + (h - topH) * 0.55f
+                      p.typeface = tfBold
+                      p.textSize = dp(13f)
+                      val capW = p.measureText(cap)
+                      p.typeface = tfReg
+                      p.textSize = dp(11.5f)
+                      val smW = p.measureText(if (small.isEmpty()) "" else "   •   $small")
+                      val total = capW + smW
+                      var x = (w - total) / 2f
+                      if (x < dp(6f)) x = dp(6f)
+                      p.textAlign = Paint.Align.LEFT
+                      p.typeface = tfBold
+                      p.textSize = dp(13f)
+                      p.color = c1
+                      c.drawText(cap, x, yl, p)
+                      p.typeface = tfReg
+                      p.textSize = dp(11.5f)
+                      p.color = Color.parseColor("#C5D5F5")
+                      if (small.isNotEmpty()) c.drawText("   •   $small", x + capW, yl, p)
+
+                      val bl = w * 0.18f
+                      val br = w * 0.82f
+                      val bt = h - dp(8f)
+                      p.color = Color.argb(60, 255, 255, 255)
+                      rect.set(bl, bt, br, bt + dp(4f))
+                      c.drawRoundRect(rect, dp(2f), dp(2f), p)
+                      if (pct > 0f) {
+                          val fr = bl + (br - bl) * pct
+                          p.shader = LinearGradient(bl, 0f, br, 0f, c1, c2, Shader.TileMode.CLAMP)
+                          rect.set(bl, bt, maxOf(fr, bl + dp(4f)), bt + dp(4f))
+                          c.drawRoundRect(rect, dp(2f), dp(2f), p)
+                          p.shader = null
+                      }
+                  }
+
+                  if (running || idle) postInvalidateOnAnimation()
+              }
+
+              private fun drawPhone(c: Canvas, cx: Float, cy: Float, s: Float, now: Float) {
+                  val pw = s * 0.58f
+                  val ph = s
+                  rect.set(cx - pw / 2f, cy - ph / 2f, cx + pw / 2f, cy + ph / 2f)
+                  p.style = Paint.Style.FILL
+                  p.color = Color.argb(55, 255, 255, 255)
+                  c.drawRoundRect(rect, s * 0.12f, s * 0.12f, p)
+                  p.style = Paint.Style.STROKE
+                  p.strokeWidth = s * 0.045f
+                  p.color = Color.WHITE
+                  c.drawRoundRect(rect, s * 0.12f, s * 0.12f, p)
+                  rect.set(cx - pw / 2f + s * 0.06f, cy - ph / 2f + s * 0.13f, cx + pw / 2f - s * 0.06f, cy + ph / 2f - s * 0.13f)
+                  p.style = Paint.Style.FILL
+                  p.color = al(c1, 0.22f)
+                  c.drawRoundRect(rect, s * 0.04f, s * 0.04f, p)
+                  p.style = Paint.Style.STROKE
+                  p.strokeCap = Paint.Cap.ROUND
+                  p.strokeWidth = s * 0.035f
+                  p.color = Color.argb(200, 255, 255, 255)
+                  c.drawLine(cx - s * 0.07f, cy - ph / 2f + s * 0.065f, cx + s * 0.07f, cy - ph / 2f + s * 0.065f, p)
+                  // จุดสัญญาณบนหน้าจอ (กะพริบเบา ๆ)
+                  val pulse = if (kind == ACTIVE) 1f + 0.25f * sin(now * 9f) else 1f
+                  p.style = Paint.Style.FILL
+                  p.color = c1
+                  c.drawCircle(cx, cy, s * 0.07f * pulse, p)
+              }
+
+              private fun drawMeter(c: Canvas, cx: Float, cy: Float, s: Float) {
+                  val r = s * 0.5f
+                  p.style = Paint.Style.FILL
+                  p.color = Color.argb(55, 255, 255, 255)
+                  c.drawCircle(cx, cy, r, p)
+                  p.style = Paint.Style.STROKE
+                  p.strokeWidth = s * 0.05f
+                  p.color = Color.WHITE
+                  c.drawCircle(cx, cy, r, p)
+                  // จอ LCD
+                  rect.set(cx - r * 0.66f, cy - r * 0.30f, cx + r * 0.66f, cy + r * 0.10f)
+                  p.style = Paint.Style.FILL
+                  p.color = Color.parseColor("#C9D6A8")
+                  c.drawRoundRect(rect, s * 0.05f, s * 0.05f, p)
+                  p.color = Color.parseColor("#1D2B1D")
+                  p.textAlign = Paint.Align.CENTER
+                  p.typeface = Typeface.MONOSPACE
+                  p.textSize = s * 0.19f
+                  c.drawText("m³", cx, cy + r * 0.02f, p)
+                  // จุดบอกสถานะใต้จอ
+                  p.color = c1
+                  c.drawCircle(cx - r * 0.18f, cy + r * 0.42f, s * 0.035f, p)
+                  p.color = al(Color.WHITE, 0.6f)
+                  c.drawCircle(cx, cy + r * 0.42f, s * 0.035f, p)
+                  c.drawCircle(cx + r * 0.18f, cy + r * 0.42f, s * 0.035f, p)
+              }
+          }
+
+          /** ค่าที่ถอดจากหน่วยความจำ NFC ของมิเตอร์ (ใช้แสดงในแอปโดยไม่ต้องต่ออินเทอร์เน็ต) */
+          class MeterData(
+              val uid: String,
+              val id: String,
+              val sizeMm: Int,
+              val volDigits: String?,
+              val revDigits: String?,
+              val revUnused: Boolean,
+              val flow: Int?,
+              val recTime: String?,
+              val recDate: String?,
+              val event: Int,
+              val volt: Double?,
+              val fw: String,
+              val clock: String?,
+              val readAt: Long,
+              val hasLatest: Boolean
+          ) {
+              /** ปริมาตรสะสม เช่น "28.88664" (m³) — 12 หลัก BCD ÷ 100,000 */
+              fun volText(): String {
+                  val d = volDigits ?: return "—"
+                  val ip = d.substring(0, 7).trimStart('0').ifEmpty { "0" }
+                  return ip + "." + d.substring(7)
+              }
+
+              fun revText(): String {
+                  if (revUnused) return "ไม่ใช้งาน"
+                  val d = revDigits ?: return "—"
+                  val ip = d.substring(0, 7).trimStart('0').ifEmpty { "0" }
+                  return ip + "." + d.substring(7) + " m³"
+              }
+
+              fun toJson(): JSONObject = JSONObject()
+                  .put("uid", uid).put("id", id).put("mm", sizeMm)
+                  .put("vol", volDigits ?: "").put("rev", revDigits ?: "").put("revUnused", revUnused)
+                  .put("flow", flow ?: -1).put("rt", recTime ?: "").put("rd", recDate ?: "")
+                  .put("ev", event).put("v", volt ?: -1.0).put("fw", fw).put("clk", clock ?: "")
+                  .put("at", readAt).put("hl", hasLatest)
+
+              companion object {
+                  fun fromJson(s: String): MeterData? = try {
+                      val j = JSONObject(s)
+                      MeterData(
+                          j.getString("uid"), j.getString("id"), j.optInt("mm", 0),
+                          j.optString("vol").ifEmpty { null }, j.optString("rev").ifEmpty { null }, j.optBoolean("revUnused"),
+                          j.optInt("flow", -1).let { if (it < 0) null else it },
+                          j.optString("rt").ifEmpty { null }, j.optString("rd").ifEmpty { null },
+                          j.optInt("ev", 0), j.optDouble("v", -1.0).let { if (it < 0) null else it },
+                          j.optString("fw", "—"), j.optString("clk").ifEmpty { null },
+                          j.optLong("at", 0L), j.optBoolean("hl")
+                      )
+                  } catch (e: Exception) { null }
+              }
+          }
+
+          object MeterParse {
+              private fun u(b: Byte): Int = b.toInt() and 0xFF
+              private fun bcdOk(b: Byte): Boolean = (u(b) shr 4) <= 9 && (u(b) and 15) <= 9
+              private fun bcd(b: Byte): Int = (u(b) shr 4) * 10 + (u(b) and 15)
+              private fun hx(a: ByteArray, i: Int, j: Int): String = (i until j).joinToString("") { String.format(Locale.US, "%02X", u(a[it])) }
+              private fun two(n: Int): String = String.format(Locale.US, "%02d", n)
+
+              /**
+               * ถอดค่าจากข้อมูลที่อ่านมา (แผนที่เดียวกับเว็บแอป)
+               *  72–75 Meter ID · 76 ขนาด มม. · 78–83 เวลามิเตอร์ · 180–183 เวอร์ชันเฟิร์มแวร์
+               *  188–193 ปริมาตร · 194–199 ไหลย้อน · 200–202 อัตราไหล · 203–208 เวลา/วันที่บันทึก · 209 เหตุการณ์ · 210–211 แรงดันแบต
+               * cov(a, b) = ช่วงไบต์ [a, b) ถูกอ่านมาแล้วหรือไม่ (โหมดอ่านเร็วอ่านไม่ครบทั้งชิป)
+               */
+              fun parse(full: ByteArray, uid: String, cov: (Int, Int) -> Boolean): MeterData {
+                  val n = full.size
+                  val id = if (n >= 76 && cov(72, 76)) hx(full, 72, 76) else "—"
+                  val mm = if (n > 76 && cov(76, 77)) u(full[76]) else 0
+                  val sizeMm = if (mm in 1..254) mm else 0
+
+                  var clock: String? = null
+                  if (n >= 84 && cov(78, 84) && (78 until 84).all { bcdOk(full[it]) }) {
+                      val hh = bcd(full[78]); val mi = bcd(full[79]); val dd = bcd(full[80]); val mo = bcd(full[81])
+                      val yr = bcd(full[82]) * 100 + bcd(full[83])
+                      if (hh < 24 && mi < 60 && dd in 1..31 && mo in 1..12) clock = "${two(hh)}:${two(mi)}  ${two(dd)}/${two(mo)}/$yr"
+                  }
+
+                  val fw = if (n >= 184 && cov(180, 184)) FwFmt.txt(hx(full, 180, 184)) else "—"
+
+                  var vol: String? = null
+                  var rev: String? = null
+                  var revUnused = false
+                  var flow: Int? = null
+                  var rt: String? = null
+                  var rd: String? = null
+                  var ev = 0
+                  var volt: Double? = null
+                  var has = false
+                  if (n >= 212 && cov(188, 212)) {
+                      val b = full.copyOfRange(188, 212)
+                      val empty = b.all { it == 0.toByte() } || b.all { it == 0xFF.toByte() }
+                      if (!empty) {
+                          has = true
+                          if ((0..5).all { bcdOk(b[it]) }) vol = hx(b, 0, 6)
+                          val rb = (6..11).map { b[it] }
+                          if (rb.all { it == 0xB5.toByte() }) revUnused = true
+                          else if (rb.all { bcdOk(it) }) rev = hx(b, 6, 12)
+                          if ((12..14).all { bcdOk(b[it]) }) flow = hx(b, 12, 15).toInt()
+                          if (bcdOk(b[15]) && bcdOk(b[16]) && bcd(b[15]) < 24 && bcd(b[16]) < 60) rt = "${two(bcd(b[15]))}:${two(bcd(b[16]))}"
+                          if ((17..20).all { bcdOk(b[it]) } && bcd(b[17]) in 1..31 && bcd(b[18]) in 1..12)
+                              rd = "${two(bcd(b[17]))}/${two(bcd(b[18]))}/${two(bcd(b[19]))}${two(bcd(b[20]))}"
+                          ev = u(b[21])
+                          val hi = ev shr 4
+                          if (hi == 1 && bcdOk(b[23])) volt = (u(b[22]) + bcd(b[23])) / 100.0
+                          else if (hi == 0) volt = u(b[23]) / 100.0
+                      }
+                  }
+                  return MeterData(uid, id, sizeMm, vol, rev, revUnused, flow, rt, rd, ev and 15, volt, fw, clock, System.currentTimeMillis(), has)
               }
           }
           EOF_FILE
