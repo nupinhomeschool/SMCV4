@@ -98,10 +98,24 @@ jobs:
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.nfc.action.TECH_DISCOVERED" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.nfc.action.TECH_DISCOVERED"
+                          android:resource="@xml/nfc_tech_filter" />
                   </activity>
               </application>
           </manifest>
           EOF_FILE
+          mkdir -p 'app/src/main/res/xml'
+          cat > 'app/src/main/res/xml/nfc_tech_filter.xml' << 'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+              <tech-list>
+                  <tech>android.nfc.tech.NfcV</tech>
+              </tech-list>
+          </resources>
           mkdir -p 'app/src/main/java/com/example/smcv4reader'
           cat > 'app/src/main/java/com/example/smcv4reader/MainActivity.kt' << 'EOF_FILE'
           package com.example.smcv4reader
@@ -265,7 +279,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v53"
+                  private const val VERSION = "v55"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
@@ -493,6 +507,21 @@ jobs:
               // =====================================================================  สร้างหน้าจอ
 
               @SuppressLint("SetJavaScriptEnabled")
+              /** ถ้าแอปถูกเปิดจากการแตะแท็ก (Android ส่ง TECH_DISCOVERED มาให้) ให้ประมวลผลแท็กนั้นเลย */
+              private fun handleTagIntent(i: Intent?) {
+                  if (i == null || i.action != NfcAdapter.ACTION_TECH_DISCOVERED) return
+                  @Suppress("DEPRECATION")
+                  val t = i.getParcelableExtra<Tag>(NfcAdapter.EXTRA_TAG) ?: return
+                  i.action = null
+                  Thread { try { Thread.sleep(500); onTagDiscovered(t) } catch (e: Exception) { } }.start()
+              }
+
+              override fun onNewIntent(intent: Intent?) {
+                  super.onNewIntent(intent)
+                  setIntent(intent)
+                  handleTagIntent(intent)
+              }
+
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   window.statusBarColor = cNavy
@@ -813,6 +842,7 @@ jobs:
 
               override fun onResume() {
                   super.onResume()
+                  handleTagIntent(intent)
                   webView.onResume()
                   refreshNfcChip()
                   nfc?.enableReaderMode(this, this, FLAGS, null)
@@ -3179,6 +3209,7 @@ jobs:
               private lateinit var fwModeBtn: Button
               private lateinit var fwCapBtn: Button
               private lateinit var fwTestBtn: Button
+              private lateinit var fwPpsBtn: Button
               private val fwPrefs by lazy { getSharedPreferences("fwsec", Context.MODE_PRIVATE) }
               private val fwBusy = java.util.concurrent.atomic.AtomicBoolean(false)
               @Volatile private var fwEnablePending = false
@@ -3304,6 +3335,11 @@ jobs:
                   fwTestBtn.textSize = 12f
                   fwTestBtn.visibility = View.GONE
                   c2.addView(fwTestBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+                  fwPpsBtn = pill("", true) { val o = intArrayOf(16, 12, 8, 4, 20); FtmTune.pps = o[(o.indexOf(FtmTune.pps) + 1) % o.size]; fwApplyRawUi() }
+                  fwPpsBtn.background = rounded(cGrey, 16)
+                  fwPpsBtn.textSize = 12f
+                  fwPpsBtn.visibility = View.GONE
+                  c2.addView(fwPpsBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
                   fwPassLabel = label("รหัสผ่านเข้าโหมด Bootloader (เลขฐาน 16) — โหมดช่างเท่านั้น", 12f, cGrey)
                   fwPassLabel.visibility = View.GONE
                   c2.addView(fwPassLabel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
@@ -3692,6 +3728,8 @@ jobs:
                   fwModeBtn.visibility = v
                   fwCapBtn.visibility = v
                   fwTestBtn.visibility = v
+                  fwPpsBtn.visibility = v
+                  fwPpsBtn.text = "แบ่งเป็นล็อต: ${FtmTune.pps} แพ็กเก็ต/ล็อต" + (if (FtmTune.pps == 16) " (แนะนำ)" else "") + "  — แตะเพื่อเปลี่ยน"
                   fwTestBtn.text = if (FtmTune.testSize == 0) "🧪 โหมดทดสอบส่งข้อมูลปลอม (ไม่ติดตั้ง): ปิด — แตะเพื่อเปลี่ยน" else "🧪 ทดสอบ: ส่งข้อมูลปลอม ${FtmTune.testSize} ไบต์ (ไม่ติดตั้ง) — แตะเพื่อเปลี่ยน"
                   fwCapBtn.text = "ขนาดแพ็กเก็ต: ${FtmTune.cap} ไบต์" + (if (FtmTune.cap == 240) " (แนะนำ)" else "") + "  — แตะเพื่อเปลี่ยน"
                   fwModeBtn.text = if (BootImage.mode == 0) "รูปแบบส่ง: 1) ไฟล์ตามเดิม (แนะนำ)  — แตะเพื่อเปลี่ยน" else "รูปแบบส่ง: 2) เติม 0xFF ให้หาร 8  — แตะเพื่อเปลี่ยน"
@@ -4235,7 +4273,7 @@ jobs:
 
           /** เตรียมไฟล์ก่อนส่ง: ตัวรับในเฟิร์มแวร์มิเตอร์ไม่ต้องการ Header — ส่งไฟล์ตามเดิม (ค่าเริ่มต้น) หรือเติม 0xFF ให้หาร 8 (ทางเลือก) */
           /** ขนาดเฟรมสูงสุดที่ส่ง: เฟิร์มแวร์มิเตอร์ตั้งขนาดเฟรมรับไว้ 240 ไบต์ (แพ็กเก็ตที่ไม่มีฟิลด์ความยาวต้องยาวเท่านี้พอดี) */
-          object FtmTune { @Volatile var cap = 240; /** >0 = โหมดทดสอบ: ส่งข้อมูลปลอมขนาดนี้ + CRC16 ผิดโดยตั้งใจ (มิเตอร์จะไม่ติดตั้ง) */ @Volatile var testSize = 0 }
+          object FtmTune { @Volatile var cap = 240; /** จำนวนแพ็กเก็ตต่อ 1 segment (ทดสอบแล้ว: 20 แพ็กเก็ต/4771 ไบต์ ล้ม, ~17 แพ็กเก็ต/4000 ไบต์ ผ่าน) */ @Volatile var pps = 16; /** >0 = โหมดทดสอบ: ส่งข้อมูลปลอมขนาดนี้ + CRC16 ผิดโดยตั้งใจ (มิเตอร์จะไม่ติดตั้ง) */ @Volatile var testSize = 0 }
 
           object BootImage {
               /** 0 = ส่งไฟล์ตามเดิม, 1 = เติม 0xFF ให้ขนาดหาร 8 ลงตัว */
@@ -4283,7 +4321,7 @@ jobs:
               var gapMs = 80L
               var ackPollMs = 10L
               var maxRetries = 50
-              var packetsPerSegment = 20
+              var packetsPerSegment = FtmTune.pps
 
               private var lastCmd = 0L
               private var firstErr = 0L
