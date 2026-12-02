@@ -265,7 +265,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v52"
+                  private const val VERSION = "v53"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
@@ -3178,6 +3178,7 @@ jobs:
               private lateinit var fwPickBtn: Button
               private lateinit var fwModeBtn: Button
               private lateinit var fwCapBtn: Button
+              private lateinit var fwTestBtn: Button
               private val fwPrefs by lazy { getSharedPreferences("fwsec", Context.MODE_PRIVATE) }
               private val fwBusy = java.util.concurrent.atomic.AtomicBoolean(false)
               @Volatile private var fwEnablePending = false
@@ -3298,6 +3299,11 @@ jobs:
                   fwCapBtn.textSize = 12f
                   fwCapBtn.visibility = View.GONE
                   c2.addView(fwCapBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+                  fwTestBtn = pill("", true) { val o = intArrayOf(0, 100, 1000, 4000, 20000); FtmTune.testSize = o[(o.indexOf(FtmTune.testSize) + 1) % o.size]; fwApplyRawUi() }
+                  fwTestBtn.background = rounded(cGrey, 16)
+                  fwTestBtn.textSize = 12f
+                  fwTestBtn.visibility = View.GONE
+                  c2.addView(fwTestBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
                   fwPassLabel = label("รหัสผ่านเข้าโหมด Bootloader (เลขฐาน 16) — โหมดช่างเท่านั้น", 12f, cGrey)
                   fwPassLabel.visibility = View.GONE
                   c2.addView(fwPassLabel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
@@ -3685,6 +3691,8 @@ jobs:
                   fwRawBtn.background = rounded(if (fwRaw) cRed2 else cGrey, 16)
                   fwModeBtn.visibility = v
                   fwCapBtn.visibility = v
+                  fwTestBtn.visibility = v
+                  fwTestBtn.text = if (FtmTune.testSize == 0) "🧪 โหมดทดสอบส่งข้อมูลปลอม (ไม่ติดตั้ง): ปิด — แตะเพื่อเปลี่ยน" else "🧪 ทดสอบ: ส่งข้อมูลปลอม ${FtmTune.testSize} ไบต์ (ไม่ติดตั้ง) — แตะเพื่อเปลี่ยน"
                   fwCapBtn.text = "ขนาดแพ็กเก็ต: ${FtmTune.cap} ไบต์" + (if (FtmTune.cap == 240) " (แนะนำ)" else "") + "  — แตะเพื่อเปลี่ยน"
                   fwModeBtn.text = if (BootImage.mode == 0) "รูปแบบส่ง: 1) ไฟล์ตามเดิม (แนะนำ)  — แตะเพื่อเปลี่ยน" else "รูปแบบส่ง: 2) เติม 0xFF ให้หาร 8  — แตะเพื่อเปลี่ยน"
                   fwPickBtn.text = if (fwRaw) "📂  เลือกไฟล์ .BIN / .HEX / .fwx" else "📂  เลือกไฟล์ .fwx"
@@ -3952,7 +3960,7 @@ jobs:
                               fwRunning = false
                               fwBar.progress = 100
                               fwCountTv.text = String.format(Locale.US, "ส่งแล้ว %,d / %,d ไบต์  (100%%)", d.size + 1, d.size + 1)
-                              fwSetStatus("✅", "อัปเดตเฟิร์มแวร์สำเร็จ", String.format(Locale.US, "ใช้เวลา %02d:%02d — มิเตอร์จะเริ่มทำงานด้วยเฟิร์มแวร์ใหม่\nรอสักครู่ แล้วแตะอีกครั้งเพื่ออ่านเวอร์ชันใหม่", sec / 60, sec % 60), 1)
+                              if (FtmTune.testSize > 0) fwSetStatus("🧪", "ทดสอบส่ง ${FtmTune.testSize} ไบต์ผ่าน", "มิเตอร์รับข้อมูลได้ครบ (ไม่ได้ติดตั้ง เพราะ CRC16 ตั้งผิดไว้)", 1) else fwSetStatus("✅", "อัปเดตเฟิร์มแวร์สำเร็จ", String.format(Locale.US, "ใช้เวลา %02d:%02d — มิเตอร์จะเริ่มทำงานด้วยเฟิร์มแวร์ใหม่\nรอสักครู่ แล้วแตะอีกครั้งเพื่ออ่านเวอร์ชันใหม่", sec / 60, sec % 60), 1)
                               fwCancelBtn.visibility = View.GONE
                               fwGoBtn.isEnabled = true
                               toast("command_successful")
@@ -4227,7 +4235,7 @@ jobs:
 
           /** เตรียมไฟล์ก่อนส่ง: ตัวรับในเฟิร์มแวร์มิเตอร์ไม่ต้องการ Header — ส่งไฟล์ตามเดิม (ค่าเริ่มต้น) หรือเติม 0xFF ให้หาร 8 (ทางเลือก) */
           /** ขนาดเฟรมสูงสุดที่ส่ง: เฟิร์มแวร์มิเตอร์ตั้งขนาดเฟรมรับไว้ 240 ไบต์ (แพ็กเก็ตที่ไม่มีฟิลด์ความยาวต้องยาวเท่านี้พอดี) */
-          object FtmTune { @Volatile var cap = 240 }
+          object FtmTune { @Volatile var cap = 240; /** >0 = โหมดทดสอบ: ส่งข้อมูลปลอมขนาดนี้ + CRC16 ผิดโดยตั้งใจ (มิเตอร์จะไม่ติดตั้ง) */ @Volatile var testSize = 0 }
 
           object BootImage {
               /** 0 = ส่งไฟล์ตามเดิม, 1 = เติม 0xFF ให้ขนาดหาร 8 ลงตัว */
@@ -4685,12 +4693,14 @@ jobs:
 
               /** ลำดับเดียวกับแอปตัวอย่าง: 0x07 รหัสผ่าน -> 0x05 CRC16 -> 0x04 ตัวเฟิร์มแวร์ */
               fun upgrade(password: ByteArray, fwRaw: ByteArray, timeoutMs: Int = 10000, onStage: (String) -> Unit, onProgress: (acked: Int, sent: Int, total: Int) -> Unit) {
-                  val fw = BootImage.prepare(fwRaw)
+                  val test = FtmTune.testSize > 0
+                  val fw = if (test) ByteArray(FtmTune.testSize) { 0xAA.toByte() } else BootImage.prepare(fwRaw)
+                  if (test) log("TEST mode: ${fw.size} bytes, wrong CRC16 on purpose")
                   log("image: mode=${BootImage.mode} raw=${fwRaw.size} send=${fw.size} (mod8=${fw.size % 8})")
                   onStage("ส่งรหัสผ่านเข้าสู่โหมด Bootloader")
                   command(CMD_PASSWORD, password, true, timeoutMs)
                   onStage("ส่งค่า CRC16 ของไฟล์")
-                  val crc = FtmCrc.crc16(fw)
+                  val crc = if (test) 0x1234 else FtmCrc.crc16(fw)
                   command(CMD_SEND_DATA, byteArrayOf((crc shr 8).toByte(), crc.toByte()), true, timeoutMs)
                   onStage("กำลังส่งเฟิร์มแวร์")
                   command(CMD_FW_UPGRADE, fw, true, timeoutMs, onProgress)
