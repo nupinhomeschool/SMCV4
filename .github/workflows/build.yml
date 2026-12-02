@@ -116,6 +116,7 @@ jobs:
                   <tech>android.nfc.tech.NfcV</tech>
               </tech-list>
           </resources>
+          EOF_FILE
           mkdir -p 'app/src/main/java/com/example/smcv4reader'
           cat > 'app/src/main/java/com/example/smcv4reader/MainActivity.kt' << 'EOF_FILE'
           package com.example.smcv4reader
@@ -279,7 +280,7 @@ jobs:
               companion object {
                   // แก้เป็น URL Web App ของคุณ
                   const val WEB_APP_URL = "https://your-webapp.example.com/"
-                  private const val VERSION = "v56"
+                  private const val VERSION = "v57"
                   private const val REQ_FILE = 4711
                   private const val REQ_CAM = 4712
                   private const val REQ_PICK = 4713
