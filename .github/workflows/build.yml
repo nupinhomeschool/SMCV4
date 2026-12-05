@@ -10,6 +10,9 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
     steps:
       - uses: actions/setup-java@v4
         with:
@@ -3531,8 +3534,25 @@ jobs:
           sed -i "s|https://your-webapp.example.com/|$WEB_APP_URL|" app/src/main/java/com/example/smcv4reader/MainActivity.kt
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
+      - name: Clean old artifacts (free storage quota)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" --jq '.artifacts[].id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" > /dev/null || true
+          done
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: SMCV4Reader-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 1
+      - name: Publish APK to Releases (does not use Actions storage quota)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk SMCV4Reader.apk
+          gh release view apk-latest -R "${{ github.repository }}" > /dev/null 2>&1 || gh release create apk-latest -R "${{ github.repository }}" --target "${{ github.sha }}" --title "SMCV4 Reader - latest APK" --notes "APK ล่าสุดจาก GitHub Actions (ดาวน์โหลดไฟล์ SMCV4Reader.apk)"
+          gh release upload apk-latest SMCV4Reader.apk -R "${{ github.repository }}" --clobber
 
