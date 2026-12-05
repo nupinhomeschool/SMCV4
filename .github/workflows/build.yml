@@ -39,7 +39,9 @@ jobs:
           EOF_FILE
           cat > 'gradle.properties' << 'EOF_FILE'
           android.useAndroidX=true
-          org.gradle.jvmargs=-Xmx2048m
+          org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g
+          kotlin.daemon.jvmargs=-Xmx3g
+          kotlin.incremental=false
           EOF_FILE
           mkdir -p 'app'
           cat > 'app/build.gradle.kts' << 'EOF_FILE'
