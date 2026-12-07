@@ -2463,13 +2463,24 @@ function vBench(){return ''}
 function mountNfc(){
   const on=ui.tab==='nfc',onb=ui.tab==='bench',hd=(on||onb)?'none':'';
   $('#mbar').style.display=hd;$('#sbar').style.display=hd;
+  if(onb&&!document.getElementById('benchsw')){const sw=document.createElement('div');sw.id='benchsw';
+    sw.style.cssText='display:flex;gap:8px;margin:0 0 10px;position:sticky;top:0;z-index:5;background:var(--bg,transparent)';
+    sw.innerHTML='<button type="button" data-bs="batch">🧪 ทดสอบ Batch</button><button type="button" data-bs="lab">🔧 ปรับ K · QA ตาม UID</button>';
+    sw.querySelectorAll('button').forEach(b=>{b.style.cssText='flex:1;padding:11px 8px;border-radius:12px;border:2px solid #0b5ec7;font:700 15px inherit;cursor:pointer';b.onclick=()=>{ui.benchSub=b.dataset.bs;mountNfc()}});
+    $('#view').after(sw)}
   if(on&&!NFC_FR){NFC_FR=document.createElement('iframe');NFC_FR.title='Tool · NFC มิเตอร์';
     NFC_FR.style.cssText='width:100%;height:900px;border:1px solid var(--bd);border-radius:16px;display:block;background:transparent';
     NFC_FR.srcdoc=NFC_SRC;NFC_FR.addEventListener("load",()=>window.smcvSendLang&&smcvSendLang());$('#view').after(NFC_FR)}
   if(NFC_FR)NFC_FR.style.display=on?'block':'none';
   if(onb&&!BENCH_FR){BENCH_FR=document.createElement('iframe');BENCH_FR.title='Test Bench · แท่นทดสอบ SMCV4';BENCH_FR.setAttribute('allow','fullscreen; camera');
-    BENCH_FR.style.cssText='width:100%;height:calc(100vh - 16px);min-height:760px;border:1px solid var(--bd);border-radius:16px;display:block;background:transparent';BENCH_FR.srcdoc=BENCH_SRC;$('#view').after(BENCH_FR)}
-  if(BENCH_FR)BENCH_FR.style.display=onb?'block':'none';
+    BENCH_FR.style.cssText='width:100%;height:calc(100vh - 16px);min-height:760px;border:1px solid var(--bd);border-radius:16px;display:block;background:transparent';BENCH_FR.srcdoc=BENCH_SRC;$('#benchsw').after(BENCH_FR)}
+  if(onb&&ui.mproof)ui.benchSub='batch';
+  const sub=ui.benchSub==='lab'?'lab':'batch';
+  if(onb&&sub==='lab'&&!window.LAB_FR){window.LAB_FR=document.createElement('iframe');LAB_FR.title='FSL MeterLab · ปรับ K / QA';LAB_FR.setAttribute('allow','nfc');
+    LAB_FR.style.cssText='width:100%;height:calc(100vh - 70px);min-height:760px;border:1px solid var(--bd);border-radius:16px;display:block;background:#fff';LAB_FR.src='MeterLab.html';$('#benchsw').after(LAB_FR)}
+  const sw=document.getElementById('benchsw');if(sw){sw.style.display=onb?'flex':'none';sw.querySelectorAll('button').forEach(b=>{const a=b.dataset.bs===sub;b.style.background=a?'#0b5ec7':'#fff';b.style.color=a?'#fff':'#0b5ec7'})}
+  if(window.LAB_FR)LAB_FR.style.display=(onb&&sub==='lab')?'block':'none';
+  if(BENCH_FR)BENCH_FR.style.display=(onb&&sub==='batch')?'block':'none';
   if(onb&&ui.mproof){ui.mproof=0;const go=n=>{try{BENCH_FR.contentWindow.benchOpenTab('vl');BENCH_FR.contentWindow.scrollTo(0,0)}catch(e){if(n<50)setTimeout(()=>go(n+1),150)}};go(0)}
 }
 addEventListener('message',e=>{if(NFC_FR&&e.source===NFC_FR.contentWindow&&e.data&&e.data.nfcH)NFC_FR.style.height=e.data.nfcH+'px'});

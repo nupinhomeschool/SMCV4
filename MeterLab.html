@@ -63,6 +63,14 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 #lock{position:fixed;inset:0;background:var(--paper);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}
 #lock .card{max-width:380px;width:100%}
 svg text{font-family:'Sarabun',sans-serif}
+.opbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;background:#eef3fb;border-bottom:1px solid var(--line);font-size:14px}
+.opbar label{margin:0;font-weight:700;color:var(--navy)}
+.opbar input{width:auto;min-width:150px;flex:1;max-width:260px;padding:6px 10px;font-size:15px}
+.opbar input.need{border:2px solid var(--bad);background:#fff4f3}
+.opbar .nx{margin-left:auto}
+.limbox{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:13.5px;color:var(--mut)}
+.limbox input{width:74px;padding:4px 8px;font-size:14px}
+.khv{background:#f6f9ff;border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:8px}
 .steps{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
 .steps span{font-size:13px;background:#e3eaf6;border-radius:999px;padding:2px 10px;color:var(--mut)}
 .steps span.on{background:var(--navy);color:#fff}
@@ -94,6 +102,7 @@ details summary{cursor:pointer;font-weight:700;padding:6px 0}
   <button class="pill" data-act="lang" id="h-lang"></button>
 </header>
 <div id="demobar" class="demo-bar" style="display:none"></div>
+<div id="opbar" class="opbar"></div>
 <nav id="nav"></nav>
 <main id="main"></main>
 <div class="bar" id="bar"></div>
@@ -123,9 +132,9 @@ function sha256(msg){const b=new TextEncoder().encode(msg),l=b.length,n=((l+9+63
 const BENCH_HASH='36903441c5c5786524b3842148c383330f6ed1fdc1f5631f59d553c06e958437';
 
 /* ============ state ============ */
-const S={tab:'reg',lang:(new URLSearchParams(location.search).get('lang')||LS.get('fsl.lang')||'th')==='en'?'en':'th',mode:LS.get('fsl.meterlab.mode')==='demo'?'demo':'real',cur:null,draft:null,sel:null,q:'',imp:null};
+const S={tab:'reg',lang:(new URLSearchParams(location.search).get('lang')||LS.get('fsl.lang')||'th')==='en'?'en':'th',mode:LS.get('fsl.meterlab.mode')==='demo'?'demo':'real',cur:null,draft:null,sel:null,q:'',imp:null,kh:null};
 const t=(a,b)=>S.lang==='th'?a:b;
-const DEF={op:'',bench:'',vmin:3.07,vmax:3.20,target:50,maxadj:3,dec:4};
+const DEF={op:'',ops:[],bench:'',vmin:3.07,vmax:3.20,target:50,maxadj:3,dec:4,limLow:'',limHigh:'',v0:5,v1:10,v2:20};
 let ST=Object.assign({},DEF,(()=>{try{return JSON.parse(LS.get('fsl.meterlab.settings.v1'))||{}}catch(e){return {}}})());
 let DB={meters:{}};
 const KEY=m=>'fsl.meterlab.'+m+'.v1';
@@ -145,12 +154,13 @@ const battOf=id=>BATT.find(b=>b.id===id)||BATT[0];
 function battRange(id){const b=battOf(id);return b.custom==='st'?[ST.vmin,ST.vmax]:[b.vmin,b.vmax]}
 const PT=['Q1','Q2','Q3'];
 function flows(q3,R){const Q1=q3/R;return{Q1:Q1,Q2:1.6*Q1,Q3:q3}} // m3/h
-function mpeOf(cls,p){const low=p==='Q1';return String(cls)==='1'?(low?3:1):(low?5:2)} // ISO 4064 / OIML R49
-function calcRows(m,inp){ // inp: [{vr,s,e}] -> rows
+function isoMpe(cls,p){const low=p==='Q1';return String(cls)==='1'?(low?3:1):(low?5:2)} // ISO 4064 / OIML R49
+function mpeOf(cls,p){const low=p==='Q1',o=num(low?ST.limLow:ST.limHigh);return(isFinite(o)&&o>0)?o:isoMpe(cls,p)} // settings may override
+function calcRows(m,inp,lim){ // inp: [{vr,s,e}], lim: optional per-point ±% override -> rows
  const fl=flows(m.q3||2.5,m.R||160),rows=[];
  PT.forEach((p,i)=>{const x=inp[i]||{};const vr=num(x.vr),s=num(x.s),e=num(x.e);if(!(vr>0)||!isFinite(e))return;
-  const vm=isFinite(s)?e-s:e;const err=(vm-vr)/vr*100,mpe=mpeOf(m.cls,p);
-  rows.push({idx:i,name:p,q:fl[p]*1000,vr,vm,e:err,mpe,ok:Math.abs(err)<=mpe})});
+  const vm=isFinite(s)?e-s:e;const err=(vm-vr)/vr*100,iso=isoMpe(m.cls,p),lv=lim?num(lim[i]):NaN,mpe=(isFinite(lv)&&lv>0)?lv:mpeOf(m.cls,p);
+  rows.push({idx:i,name:p,q:fl[p]*1000,vr,vm,e:err,mpe,iso,custom:Math.abs(mpe-iso)>1e-9,ok:Math.abs(err)<=mpe})});
  return rows}
 function adjust(m,rows,opt){ // opt:{mode:'center'|'mean',use:[idx],dir:'mul'|'div',dec}
  const use=rows.filter(r=>opt.use.includes(r.idx));if(!use.length)return null;
@@ -169,7 +179,7 @@ function battLife(p){ // p:{cap,derate,isleep(uA),iact(mA),tact(s/day),sd(%/yr)}
 
 /* ---- events with hash chain ---- */
 function addEv(m,type,data){const prev=m.ev.length?m.ev[m.ev.length-1].h:'GENESIS';const ts=Date.now();
- const e={ts,type,op:ST.op||'',bench:ST.bench||'',data};e.h=sha256(prev+'|'+ts+'|'+type+'|'+e.op+'|'+JSON.stringify(data));m.ev.push(e);return e}
+ const e={ts,type,op:String(ST.op||'').trim(),bench:ST.bench||'',data};e.h=sha256(prev+'|'+ts+'|'+type+'|'+e.op+'|'+JSON.stringify(data));m.ev.push(e);return e}
 function verify(m){let prev='GENESIS';for(let i=0;i<m.ev.length;i++){const e=m.ev[i];if(sha256(prev+'|'+e.ts+'|'+e.type+'|'+e.op+'|'+JSON.stringify(e.data))!==e.h)return i;prev=e.h}return -1}
 function normUid(u){return String(u||'').trim().toUpperCase().replace(/[^0-9A-F:]/g,'').replace(/^([0-9A-F]{2})(?=[0-9A-F]{2}$)/,'$1')}
 function uidNorm(u){u=String(u||'').trim().toUpperCase();let h=u.replace(/[^0-9A-F]/g,'');
@@ -211,10 +221,24 @@ function shell(){
  $('#h-mode').classList.toggle('on',S.mode==='demo');
  const db=$('#demobar');db.style.display=S.mode==='demo'?'block':'none';db.textContent=t('DEMO — ข้อมูลตัวอย่างเท่านั้น แยกจากข้อมูลจริง ห้ามนำไปอ้างอิง','DEMO — sample data only, kept separate from real data. Not for reference.');
  $('#nav').innerHTML=TABS.map(([k,l])=>`<button data-act="tab" data-v="${k}" class="${S.tab===k?'on':''}">${esc(t(l[0],l[1]))}</button>`).join('');
- const m=curM();
+ const m=curM();opbar(m);
  $('#bar').innerHTML=m?`<div class="mid"><b>${esc(m.uid)}</b> · ${esc(m.model)}${m.serial?' · '+esc(m.serial):''}</div>${badge(status(m))}`:`<div class="mid">${t('ยังไม่ได้เลือกมิเตอร์ — เริ่มที่แท็บ ① หรือเลือกใน ⑥','No meter selected — start at ① or pick one in ⑥')}</div>`;
  document.documentElement.lang=S.lang;document.title='FSL MeterLab · '+t('ทดสอบมาตร ปรับค่าคงที่ ตรวจสอบ SMCV4','meter test, constant adjust, QA');
 }
+function nextStep(m){if(!m)return null;const T=lastOf(m,'test'),P=lastOf(m,'kplan'),V=lastOf(m,'kverify'),A=lastOf(m,'adj');
+ if(!T)return['test',t('ทดสอบมิเตอร์ ②','Run the test ②')];
+ if(P&&P.ts>T.ts&&(!V||V.ts<P.ts))return['k',t('เขียน K ใน Reader แล้วตรวจ ④','Write K in Reader, verify ④')];
+ if((A&&A.ts>T.ts)||(V&&V.data.pass&&V.ts>T.ts))return['test',t('ทดสอบยืนยันซ้ำ ②','Retest to confirm ②')];
+ if(!T.data.pass)return['k',t('ไม่ผ่าน → คำนวณ K ④','Failed → compute K ④')];
+ if(!lastOf(m,'batt'))return['batt',t('ตรวจแบตเตอรี่ ⑤','Check battery ⑤')];
+ return['qa',t('ผ่านครบ → พิมพ์รายงาน ⑥','Done → print report ⑥')]}
+function opbar(m){const el=$('#opbar');const nx=nextStep(m);
+ const need=!String(ST.op||'').trim();
+ el.innerHTML=`<label for="op-i">👤 ${t('ผู้ปฏิบัติงาน','Operator')}</label><input id="op-i" list="op-l" class="${need?'need':''}" value="${esc(ST.op||'')}" placeholder="${t('พิมพ์ชื่อคนที่ทำงานอยู่ (บังคับ)','Name of the person working (required)')}" autocomplete="off"><datalist id="op-l">${(ST.ops||[]).map(n=>`<option value="${esc(n)}">`).join('')}</datalist>${nx&&S.tab!==nx[0]?`<button class="btn sm gold nx" data-act="tab" data-v="${nx[0]}">▶ ${esc(nx[1])}</button>`:''}`;
+ const i=$('#op-i');i.oninput=()=>{ST.op=i.value;i.classList.toggle('need',!i.value.trim())};
+ i.onchange=()=>{ST.op=i.value.trim();if(ST.op){ST.ops=[ST.op].concat((ST.ops||[]).filter(n=>n!==ST.op)).slice(0,10)}saveSt();i.classList.toggle('need',!ST.op);toast(ST.op?t('ผู้ปฏิบัติงาน: ','Operator: ')+ST.op:t('ยังไม่ได้ใส่ชื่อ','Name is empty'))}}
+function needOp(){if(String(ST.op||'').trim())return true;const i=$('#op-i');toast(t('ใส่ชื่อผู้ปฏิบัติงานก่อนบันทึก (ช่องด้านบน)','Enter the operator name above before saving'));if(i){i.focus();i.scrollIntoView({block:'center'})}return false}
+const OPACT=['save-reg','save-test','save-adj','k-saveplan','k-verify','k-parse','save-bv','save-life','do-imp','kh-rollback'];
 function render(){shell();({reg:vReg,test:vTest,adj:vAdj,k:vK,batt:vBatt,qa:vQa})[S.tab]();window.scrollTo(0,0)}
 function needMeter(){const m=curM();if(m)return m;$('#main').innerHTML=`<div class="card"><h2>${t('ยังไม่ได้เลือกมิเตอร์','No meter selected')}</h2><p class="sub">${t('ลงทะเบียน/อ่าน UID ที่แท็บ ① ก่อน หรือเลือกจากประวัติ','Register / read a UID in tab ① first, or pick from history.')}</p><button class="btn pri" data-act="tab" data-v="reg">${t('ไปแท็บ ①','Go to ①')}</button> <button class="btn" data-act="tab" data-v="qa">${t('เลือกจากประวัติ','Pick from history')}</button></div>`;return null}
 
@@ -298,29 +322,31 @@ async function nfcRead(){const st=$('#nfc-st');if(!('NDEFReader' in window)){st.
  }catch(e){st.innerHTML=`<b style="color:var(--bad)">${t('เปิด NFC ไม่ได้','Cannot start NFC')}: ${esc(e.message||e)}</b>`}}
 
 /* ============ ② test ============ */
-function vTest(){const m=needMeter();if(!m)return;const fl=flows(m.q3,m.R);const d=S.draft&&S.draft.uid===m.uid?S.draft:(S.draft={uid:m.uid,inp:[{},{},{}],temp:'',bench:ST.bench});
+function vTest(){const m=needMeter();if(!m)return;const fl=flows(m.q3,m.R);const d=S.draft&&S.draft.uid===m.uid?S.draft:(S.draft={uid:m.uid,inp:[{vr:String(ST.v0)},{vr:String(ST.v1)},{vr:String(ST.v2)}],lim:['','',''],temp:'',bench:ST.bench});
  $('#main').innerHTML=`<h2>${t('ทดสอบความแม่นยำ','Accuracy test')}</h2>
  <p class="sub">${esc(m.model)} · Class ${esc(m.cls)} · Q3 ${m.q3} m³/h · R${m.R} · ${t('ค่าคงที่ปัจจุบัน','current constant')}: <b>${esc(m.k||'–')}</b></p>
  <div class="card"><div class="steps"><span class="on">1 ${t('ใส่ปริมาตรอ้างอิง (ถังตวง/มาตรฐาน)','Enter reference volume')}</span><span class="on">2 ${t('ใส่ค่าอ่านมิเตอร์ก่อน–หลัง','Enter meter before / after')}</span><span class="on">3 ${t('ดูผล แล้วบันทึก','See result, then save')}</span></div>
  ${PT.map((p,i)=>`<div style="border:1px solid var(--line);border-radius:12px;padding:10px;margin:0 0 10px;background:#fff"><div class="row" style="justify-content:space-between"><b style="font-size:18px">${p}</b><span class="hint">${t('อัตราไหล','Flow')} ${Math.round(fl[p]*1000)} L/h · MPE ±${mpeOf(m.cls,p)}%</span></div>
   <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(104px,1fr));margin-top:6px">
-  <div><label>${t('ปริมาตรอ้างอิง (L)','Ref. vol (L)')}</label><input data-t="vr" data-i="${i}" inputmode="decimal" value="${esc(d.inp[i].vr||'')}"></div>
+  <div><label>${t('ปริมาตรทดสอบ (L) — แก้ได้','Test volume (L) — editable')}</label><input data-t="vr" data-i="${i}" inputmode="decimal" value="${esc(d.inp[i].vr||'')}"></div>
   <div><label>${t('ค่าอ่านเริ่ม (L)','Start (L)')}</label><input data-t="s" data-i="${i}" inputmode="decimal" value="${esc(d.inp[i].s||'')}"></div>
-  <div><label>${t('ค่าอ่านสิ้นสุด (L)','End (L)')}</label><input data-t="e" data-i="${i}" inputmode="decimal" value="${esc(d.inp[i].e||'')}"></div></div></div>`).join('')}
+  <div><label>${t('ค่าอ่านสิ้นสุด (L)','End (L)')}</label><input data-t="e" data-i="${i}" inputmode="decimal" value="${esc(d.inp[i].e||'')}"></div></div>
+  <div class="limbox">${t('เกณฑ์ผ่าน ±','Pass limit ±')}<input data-l="${i}" inputmode="decimal" value="${esc(d.lim[i]||'')}" placeholder="${mpeOf(m.cls,p)}">%<span>${t('(เว้นว่าง = ตามเกณฑ์ ISO 4064 / ที่ตั้งในการตั้งค่า','(blank = ISO 4064 / settings value')}${isoMpe(m.cls,p)!==mpeOf(m.cls,p)?t(' · ตั้งค่าเดิมของระบบ ±'+isoMpe(m.cls,p)+'%',' · ISO ±'+isoMpe(m.cls,p)+'%'):''})</span></div></div>`).join('')}
  <p class="hint">${t('ถ้าไม่ใส่ค่าเริ่ม ระบบถือว่าค่าสิ้นสุด = ปริมาตรที่มิเตอร์อ่านได้ · ทดสอบได้ทุกจุดที่มี (ไม่ต้องครบ 3 จุด)','Leave Start empty and End is treated as the metered volume · any subset of points works.')}</p>
  <div class="grid"><div><label>${t('อุณหภูมิน้ำ (°C) — ไม่บังคับ','Water temp (°C) — optional')}</label><input id="t-temp" inputmode="decimal" value="${esc(d.temp)}"></div></div></div>
  <div id="t-out"></div>`;
- $$('[data-t]').forEach(i=>i.oninput=()=>{d.inp[i.dataset.i][i.dataset.t]=i.value;tOut()});$('#t-temp').oninput=e=>d.temp=e.target.value;tOut()}
-function tOut(){const m=curM(),d=S.draft;const rows=calcRows(m,d.inp);d.rows=rows;const el=$('#t-out');if(!rows.length){el.innerHTML=`<div class="msg info">${t('ใส่ค่าอย่างน้อย 1 จุดเพื่อดูผล','Enter at least one point to see results.')}</div>`;return}
+ $$('[data-t]').forEach(i=>i.oninput=()=>{d.inp[i.dataset.i][i.dataset.t]=i.value;tOut()});$$('[data-l]').forEach(i=>i.oninput=()=>{d.lim[i.dataset.l]=i.value;tOut()});$('#t-temp').oninput=e=>d.temp=e.target.value;tOut()}
+function tOut(){const m=curM(),d=S.draft;const rows=calcRows(m,d.inp,d.lim);d.rows=rows;const el=$('#t-out');if(!rows.length){el.innerHTML=`<div class="msg info">${t('ใส่ค่าอย่างน้อย 1 จุดเพื่อดูผล','Enter at least one point to see results.')}</div>`;return}
  const pass=rows.every(r=>r.ok);const small=rows.filter(r=>!r.ok&&Math.abs(r.e)<=r.mpe*2);
  el.innerHTML=`<div class="card"><h3>${t('ผลการทดสอบ','Result')} ${pass?`<span class="badge b-ok">${t('ผ่านทุกจุด','PASS')}</span>`:`<span class="badge b-bad">${t('ไม่ผ่าน','FAIL')}</span>`}</h3>
- <div style="overflow-x:auto"><table><tr><th>${t('จุด','Pt')}</th><th class="num">Vref (L)</th><th class="num">Vmeter (L)</th><th class="num">Error %</th><th class="num">MPE</th><th></th></tr>${rows.map(r=>`<tr><td><b>${r.name}</b></td><td class="num">${f2(r.vr)}</td><td class="num">${f2(r.vm)}</td><td class="num"><b style="color:${r.ok?'var(--ok)':'var(--bad)'}">${fx(r.e)}</b></td><td class="num">±${r.mpe}</td><td>${r.ok?'✔':'✖'}</td></tr>`).join('')}</table></div>
+ <div style="overflow-x:auto"><table><tr><th>${t('จุด','Pt')}</th><th class="num">Vref (L)</th><th class="num">Vmeter (L)</th><th class="num">Error %</th><th class="num">MPE</th><th></th></tr>${rows.map(r=>`<tr><td><b>${r.name}</b></td><td class="num">${f2(r.vr)}</td><td class="num">${f2(r.vm)}</td><td class="num"><b style="color:${r.ok?'var(--ok)':'var(--bad)'}">${fx(r.e)}</b></td><td class="num">±${r.mpe}${r.custom?'*':''}</td><td>${r.ok?'✔':'✖'}</td></tr>`).join('')}</table></div>
+ ${rows.some(r=>r.custom)?`<div class="msg ${rows.some(r=>r.custom&&r.mpe>r.iso)?'warn':'info'}">* ${t('ใช้เกณฑ์ที่กำหนดเอง ไม่ใช่ ISO 4064','Custom limit, not ISO 4064')}<small>${rows.filter(r=>r.custom).map(r=>r.name+': ±'+r.mpe+'% ('+t('ISO','ISO')+' ±'+r.iso+'%)').join(' · ')} — ${t('ระบบจะบันทึกว่าใช้เกณฑ์กำหนดเองลงในประวัติ','recorded in history as custom')}${rows.some(r=>r.custom&&r.mpe>r.iso)?' · '+t('เกณฑ์หลวมกว่า ISO ใช้ได้เฉพาะงานภายใน/ตามที่ลูกค้ากำหนด ห้ามออกใบรับรองตามมาตรฐาน','looser than ISO: internal / customer-agreed use only, not for standard certification'):''}</small></div>`:''}
  ${chart(rows,null)}
  ${pass?`<div class="msg ok">${t('มิเตอร์อยู่ในเกณฑ์ทุกจุดที่ทดสอบ','Meter is within limits at all tested points.')}</div>`:
  `<div class="msg warn">${t('มีจุดที่เกินเกณฑ์','Some points are out of limits')}<small>${t('ลองแท็บ ④ (ชุด K1–K20) หรือ ③ ว่าปรับค่าคงที่ให้ผ่านได้หรือไม่ ก่อนตัดสินใจรื้อบอดี้','Check tab ④ (K1–K20) or ③ to see if a constant change can fix it before opening the body.')}</small></div>`}
  <div class="row"><button class="btn pri" data-act="save-test">💾 ${t('บันทึกผลทดสอบเข้าประวัติ UID','Save test to this UID history')}</button>${pass?'':`<button class="btn gold" data-act="tab" data-v="k">⚙ ${t('ไปคำนวณ K ใหม่','Compute new K')}</button>`}</div></div>`}
 function saveTest(){const m=curM(),d=S.draft;if(!d.rows||!d.rows.length)return;const pass=d.rows.every(r=>r.ok);
- const ev=addEv(m,'test',{pass,k:m.k,dir:m.dir,cls:m.cls,temp:d.temp,rows:d.rows.map(r=>({idx:r.idx,name:r.name,q:Math.round(r.q),vr:r.vr,vm:+r.vm.toFixed(4),e:+r.e.toFixed(3),mpe:r.mpe,ok:r.ok}))});
+ const ev=addEv(m,'test',{pass,k:m.k,dir:m.dir,cls:m.cls,temp:d.temp,rows:d.rows.map(r=>({idx:r.idx,name:r.name,q:Math.round(r.q),vr:r.vr,vm:+r.vm.toFixed(4),e:+r.e.toFixed(3),mpe:r.mpe,iso:r.iso,custom:r.custom,ok:r.ok}))});
  S.sel=ev.ts;save();toast(t('บันทึกผลทดสอบแล้ว','Test saved'));render()}
 
 /* ============ ③ adjust ============ */
@@ -339,7 +365,7 @@ function vAdj(){const m=needMeter();if(!m)return;const src=srcTest(m);
   <div><label>${t('ทิศทางค่าคงที่ของรุ่นนี้','Constant direction (this meter)')}</label><select id="a-dir"><option value="mul" ${m.dir!=='div'?'selected':''}>${t('ตัวคูณ (ค่าเพิ่ม → อ่านเพิ่ม)','Multiplier (↑ → reading ↑)')}</option><option value="div" ${m.dir==='div'?'selected':''}>${t('ตัวหาร/พัลส์ต่อลิตร (ค่าเพิ่ม → อ่านลด)','Divisor / pulses per L (↑ → reading ↓)')}</option></select></div>
   <div><label>${t('ทศนิยมของค่าคงที่ที่เครื่องรับได้','Decimals the meter accepts')}</label><input id="a-dec" type="number" min="0" max="8" value="${AO.dec}"></div></div>
   <label style="margin-top:10px">${t('จุดที่ใช้คำนวณ','Points used')}</label><div class="row">${src.rows.map(r=>`<label style="display:flex;align-items:center;gap:6px;margin:0;font-size:15px;color:var(--navy)"><input type="checkbox" data-use="${r.idx}" ${AO.use.includes(r.idx)?'checked':''} style="width:auto"> ${r.name} (${fx(r.e)}%)</label>`).join('')}</div></div>
- <div id="a-out"></div>`;
+ <div id="a-out"></div>${kHist(m,'adj')}`;
  const ch=()=>{AO.mode=$('#a-mode').value;AO.dec=Math.max(0,Math.min(8,parseInt($('#a-dec').value)||0));const dir=$('#a-dir').value;if(dir!==m.dir){m.dir=dir;save()}AO.use=$$('[data-use]').filter(x=>x.checked).map(x=>+x.dataset.use);aOut(m,src)};
  ['a-mode','a-dir','a-dec'].forEach(i=>$('#'+i).onchange=ch);$$('[data-use]').forEach(x=>x.onchange=ch);aOut(m,src)}
 function aOut(m,src){const el=$('#a-out');if(!AO.use.length){el.innerHTML=`<div class="msg warn">${t('เลือกอย่างน้อย 1 จุด','Select at least one point')}</div>`;return}
@@ -396,7 +422,7 @@ function vK(){const m=needMeter();if(!m)return;const K=m.kcur;
   <textarea id="k-paste" placeholder="K1 7,221&#10;K2 6,882&#10;…&#10;K20 5,648"></textarea>
   <div class="row" style="margin-top:6px"><button class="btn pri" data-act="k-parse">${t('อ่านค่า K ที่วาง','Read pasted K')}</button></div><div id="k-msg"></div>
   <div id="k-cur">${K?kCurHtml(m):''}</div></div>
- <div id="k-plan"></div><div id="k-ver"></div>`;
+ <div id="k-plan"></div><div id="k-ver"></div>${kHist(m)}`;
  if(K){kPlanUi();kVerUi()}}
 function kCurHtml(m){const K=m.kcur,st=kSteps(K),bad=st.filter(x=>isFinite(x)&&Math.abs(x)>KJUMP).length;
  const half=i=>`<td><b>K${i+1}</b></td><td class="num">${K[i].toLocaleString()}</td><td class="num" style="color:${i&&Math.abs(st[i])>KJUMP?'var(--bad)':'var(--mut)'}">${i?fx(st[i],1)+'%':''}</td>`;
@@ -427,6 +453,31 @@ function kOut(m,src){const P=kPlan(m,src.rows,{s:KO.s,q1:KO.q1,q2:KO.q2,dir:m.kd
  <div class="row" style="margin-top:10px"><button class="btn gold" data-act="k-copy">📋 ${t('คัดลอกชุด K ใหม่ (ไปวางใน Reader)','Copy new K set (paste into Reader)')}</button>
  <button class="btn pri" data-act="k-saveplan" ${P.verdict==='jump'?'disabled':''}>💾 ${t('บันทึกแผน (สำรอง K เดิมไว้)','Save plan (keeps old K)')}</button></div>
  <div class="msg info">${t('ขั้นตอนเขียน','To write')}:<small>1) ${t('กดบันทึกแผน (ระบบเก็บ K เดิมทั้งชุดไว้ใน UID นี้)','Save plan (old K set is stored under this UID)')} → 2) ${t('Reader → "แก้ไขค่ามิเตอร์ที่ใช้งานอยู่ (Service)" วาง/พิมพ์ K ใหม่','Reader → "Edit live meter (Service)" and enter the new K')} → 3) ${t('กลับมาอ่าน K ซ้ำด้วย Reader แล้ววางในช่อง 5) เพื่อตรวจว่าเขียนถูกทุกตัว','re-read K in Reader and paste in step 5 to verify every value')}</small></div>`}
+function copyTxt(txt){(navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast(t('คัดลอกแล้ว','Copied')),()=>{const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast(t('คัดลอกแล้ว','Copied'))}catch(e){toast(txt)}ta.remove()})}
+const kTxt=a=>a.map((v,i)=>'K'+(i+1)+' '+v).join('\n');
+function kHist(m,only){const L=m.ev.filter(e=>only==='adj'?e.type==='adj':['kread','kplan','kverify','adj'].includes(e.type)).slice().reverse();
+ if(!L.length)return`<div class="card"><h3>🕘 ${t('ประวัติค่าคงที่ (ดูค่าเก่าได้)','Constant history (see old values)')}</h3><p class="hint">${t('ยังไม่มีประวัติ — เมื่อบันทึกการอ่าน/ปรับ ค่าเดิมทุกครั้งจะถูกเก็บไว้ที่นี่','Nothing yet — every old value is kept here once you read / adjust.')}</p></div>`;
+ const lbl={kread:t('อ่านชุด K','Read K'),kplan:t('แผนปรับ K','K plan'),kverify:t('ตรวจหลังเขียน','Verified'),adj:t('ปรับค่าคงที่เดียว','Single constant')};
+ const sel=S.kh?m.ev.find(e=>e.ts===S.kh):null;
+ return`<div class="card"><h3>🕘 ${t('ประวัติค่าคงที่ (ดูค่าเก่าได้)','Constant history (see old values)')}</h3><div style="overflow-x:auto"><table style="font-size:13.5px"><tr><th>${t('เวลา','Time')}</th><th>${t('ผู้ปฏิบัติงาน','Operator')}</th><th>${t('รายการ','Event')}</th><th></th></tr>
+ ${L.map(e=>{const d=e.data;const sum=e.type==='adj'?`${esc(d.old)} → <b>${esc(d.new)}</b>`:e.type==='kplan'?`${t('เปลี่ยนมากสุด','max')} ${d.maxChg}%${d.rollback?' · '+t('ย้อนกลับ','rollback'):''}`:e.type==='kverify'?(d.pass?'✔ '+t('ตรงแผน','matches plan'):'✖ '+d.diff.length):`K1 ${d.k[0]} … K20 ${d.k[19]}`;
+  const canView=e.type!=='kverify';return`<tr><td>${fmtT(e.ts)}</td><td>${esc(e.op||'—')}</td><td>${lbl[e.type]}<br><span class="hint">${sum}</span></td><td>${canView?`<button class="btn sm" data-act="kh-view" data-v="${e.ts}">${S.kh===e.ts?t('ซ่อน','Hide'):t('ดูค่าเก่า','View')}</button>`:''}</td></tr>`}).join('')}</table></div>
+ ${sel?kHistView(m,sel):''}</div>`}
+function kHistView(m,e){const d=e.data;
+ if(e.type==='adj')return`<div class="khv"><b>${fmtT(e.ts)} · ${esc(e.op||'—')}</b><div class="kpi" style="margin-top:6px"><div><span>${t('ค่าเดิม','Old')}</span><b>${esc(d.old)}</b></div><div><span>${t('ค่าใหม่ที่เขียน','New')}</span><b>${esc(d.new)}</b></div></div><div class="row" style="margin-top:6px"><button class="btn sm gold" data-act="kh-copy" data-v="${e.ts}:old">📋 ${t('คัดลอกค่าเดิม','Copy old value')}</button></div></div>`;
+ const base=e.type==='kplan'?d.base:d.k,nw=e.type==='kplan'?d.new:null;
+ return`<div class="khv"><b>${fmtT(e.ts)} · ${esc(e.op||'—')}</b>${kChart(base,nw)}<div style="overflow-x:auto"><table style="font-size:13px"><tr><th>K</th><th class="num">${nw?t('เดิม','Old'):t('ค่าที่อ่าน','Read')}</th>${nw?`<th class="num">${t('ใหม่','New')}</th><th class="num">Δ%</th>`:''}</tr>${base.map((v,i)=>`<tr><td><b>K${i+1}</b></td><td class="num">${v.toLocaleString()}</td>${nw?`<td class="num">${nw[i].toLocaleString()}</td><td class="num">${fx((nw[i]/v-1)*100,2)}%</td>`:''}</tr>`).join('')}</table></div>
+ <div class="row" style="margin-top:8px"><button class="btn sm gold" data-act="kh-copy" data-v="${e.ts}:old">📋 ${t('คัดลอกชุดเดิม','Copy old set')}</button>${nw?`<button class="btn sm" data-act="kh-copy" data-v="${e.ts}:new">📋 ${t('คัดลอกชุดใหม่','Copy new set')}</button>`:''}<button class="btn sm pri" data-act="kh-rollback" data-v="${e.ts}">↩ ${t('ย้อนกลับไปใช้ชุดนี้ (สร้างแผน)','Roll back to this set (makes a plan)')}</button></div>
+ <p class="hint">${t('"ย้อนกลับ" จะสร้างแผนเขียน K ชุดนี้กลับเข้ามิเตอร์ แล้วให้เขียนด้วย Reader และตรวจเทียบเหมือนแผนปกติ — ไม่เขียนลงมิเตอร์เอง','"Roll back" creates a plan to write this set back; you write it with Reader and verify as usual — nothing is written automatically.')}</p></div>`}
+function khCopy(v){const[ts,w]=String(v).split(':');const m=curM(),e=m&&m.ev.find(x=>x.ts===+ts);if(!e)return;const d=e.data;
+ if(e.type==='adj'){copyTxt(String(d.old));return}
+ const a=w==='new'&&e.type==='kplan'?d.new:(e.type==='kplan'?d.base:d.k);copyTxt(kTxt(a))}
+function khRollback(v){const m=curM(),e=m&&m.ev.find(x=>x.ts===+v);if(!e||e.type==='adj'||e.type==='kverify')return;
+ const target=(e.type==='kplan'?e.data.base:e.data.k).slice();if(!m.kcur){toast(t('ยังไม่มี K ปัจจุบัน — อ่านจาก Reader ก่อน','No current K — read it from Reader first'));return}
+ if(target.every((x,i)=>x===m.kcur[i])){toast(t('ชุดนี้เท่ากับ K ปัจจุบันอยู่แล้ว','Already the current K set'));return}
+ if(!confirm(t('สร้างแผนย้อนกลับไปใช้ K ชุดเมื่อ '+fmtT(e.ts)+' ?','Create a plan to roll back to the K set of '+fmtT(e.ts)+'?')))return;
+ const chg=target.map((x,i)=>(x/m.kcur[i]-1)*100);addEv(m,'kplan',{base:m.kcur.slice(),new:target,dir:m.kdir||'div',strength:100,zones:[KO.q1,KO.q2],pred:[],maxChg:+Math.max(...chg.map(Math.abs)).toFixed(3),approved:false,rollback:true,rollbackTo:e.ts});
+ S.kh=null;save();toast(t('สร้างแผนย้อนกลับแล้ว — ไปเขียนใน Reader แล้วตรวจ','Rollback plan saved — write it in Reader and verify'));vK()}
 function kCopy(){const P=KO.last;if(!P)return;const txt=P.nw.map((v,i)=>'K'+(i+1)+' '+v).join('\n');(navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast(t('คัดลอกแล้ว','Copied')),()=>{const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast(t('คัดลอกแล้ว','Copied'))}catch(e){toast(txt)}ta.remove()})}
 function kSavePlan(){const m=curM(),P=KO.last;if(!P)return;
  if(P.verdict==='over'&&prompt(t('K เปลี่ยนเกินกรอบ — ให้ QC พิมพ์ UID เพื่ออนุมัติ','Change exceeds limit — QC types the UID to approve'))!==m.uid){toast(t('UID ไม่ตรง — ยกเลิก','UID mismatch — cancelled'));return}
@@ -479,10 +530,10 @@ function saveLife(){const m=curM(),L=battLife(BP);addEv(m,'batt',{kind:'life',ty
 /* ============ ⑤ QA ============ */
 function evText(e){const d=e.data;
  if(e.type==='reg')return(d.isNew?t('ลงทะเบียนมิเตอร์ใหม่','Registered new meter'):t('แก้ไข config','Config changed'))+(Object.keys(d.changes||{}).length?': '+Object.entries(d.changes).map(([k,v])=>`${k} ${esc(v[0]===''||v[0]==null?'∅':v[0])}→${esc(v[1])}`).join(', '):'');
- if(e.type==='test')return(d.pass?`<span class="badge b-ok">${t('ผ่าน','PASS')}</span>`:`<span class="badge b-bad">${t('ไม่ผ่าน','FAIL')}</span>`)+' '+d.rows.map(r=>`${r.name} ${fx(r.e)}%`).join(' · ')+` <span class="hint">(k=${esc(d.k)})</span>`;
+ if(e.type==='test')return(d.pass?`<span class="badge b-ok">${t('ผ่าน','PASS')}</span>`:`<span class="badge b-bad">${t('ไม่ผ่าน','FAIL')}</span>`)+' '+d.rows.map(r=>`${r.name} ${fx(r.e)}%${r.custom?'*':''}`).join(' · ')+(d.rows.some(r=>r.custom)?` <span class="badge b-warn">${t('เกณฑ์กำหนดเอง','custom limit')}</span>`:'')+` <span class="hint">(V ${d.rows.map(r=>r.vr).join('/')} L · k=${esc(d.k)})</span>`;
  if(e.type==='adj')return`${t('ปรับค่าคงที่','Constant')} ${esc(d.old)} → <b>${esc(d.new)}</b> (${fx(d.adjPct,3)}%) · ${t('คาด','pred')} ${d.pred.map(p=>p.n+' '+fx(p.e)+'%').join(' · ')}`;
  if(e.type==='kread')return t('อ่านชุด K1–K20','Read K1–K20 set')+` <span class="hint">K1 ${d.k[0]} … K20 ${d.k[19]}</span>`;
- if(e.type==='kplan')return t('แผนปรับ K','K plan')+` (${d.dir}, ${d.strength}%) ${t('เปลี่ยนมากสุด','max')} ${d.maxChg}% · ${t('คาด','pred')} ${d.pred.map(p=>p.n+' '+fx(p.e)+'%').join(' · ')}`+(d.approved?' <span class="badge b-warn">QC</span>':'');
+ if(e.type==='kplan')return t('แผนปรับ K','K plan')+` (${d.dir}, ${d.strength}%) ${t('เปลี่ยนมากสุด','max')} ${d.maxChg}% · ${t('คาด','pred')} ${d.pred.map(p=>p.n+' '+fx(p.e)+'%').join(' · ')}`+(d.approved?' <span class="badge b-warn">QC</span>':'')+(d.rollback?' <span class="badge b-warn">'+t('ย้อนกลับ','rollback')+'</span>':'');
  if(e.type==='kverify')return (d.pass?`<span class="badge b-ok">${t('K เขียนตรงแผน','K matches plan')}</span>`:`<span class="badge b-bad">${t('K ไม่ตรงแผน','K mismatch')} ${d.diff.length}</span>`);
  if(e.type==='batt'){if(d.kind==='life')return`${t('ประเมินอายุแบต','Battery life est.')} ${d.years} ${t('ปี','y')} (${t('เป้า','target')} ${d.target}) ${d.pass?'✔':'✖'}`;return`${d.kind==='install'?t('แรงดันติดตั้ง','Install voltage'):t('ตรวจแรงดัน','Voltage check')} ${d.v} V (${d.min}–${d.max}) ${d.pass?'✔':'✖'}`}
  return esc(JSON.stringify(d))}
@@ -498,17 +549,22 @@ function vQa(){const list=Object.values(DB.meters).sort((a,b)=>(b.ev.length?b.ev
  ${fl.map(m=>`<tr data-act="pick" data-v="${esc(m.uid)}" style="cursor:pointer;${m.uid===S.cur?'background:#e3efff':''}"><td class="mono">${esc(m.uid)}</td><td>${esc(m.serial)}</td><td>${esc(m.model)} C${esc(m.cls)}</td><td>${badge(status(m))}</td><td class="num">${m.ev.length}</td></tr>`).join('')||`<tr><td colspan="5" class="hint">${t('ยังไม่มีข้อมูล','No data yet')}</td></tr>`}</table></div></div>
  <div id="q-det"></div>
  <details class="card"><summary>⚙ ${t('ตั้งค่า','Settings')}</summary><div class="grid" style="margin-top:8px">
-  <div><label>${t('ชื่อผู้ทดสอบ (ลงในทุกบันทึก)','Operator (stamped on records)')}</label><input data-s="op" value="${esc(ST.op)}"></div>
   <div><label>${t('แท่น/เครื่องมืออ้างอิง','Bench / reference equipment')}</label><input data-s="bench" value="${esc(ST.bench)}"></div>
   <div><label>${t('แรงดัน FDK ต่ำสุด (V)','FDK min V')}</label><input data-s="vmin" inputmode="decimal" value="${ST.vmin}"></div>
   <div><label>${t('แรงดัน FDK สูงสุด (V)','FDK max V')}</label><input data-s="vmax" inputmode="decimal" value="${ST.vmax}"></div>
   <div><label>${t('เป้าหมายภายใน (% ของ MPE)','Internal target (% of MPE)')}</label><input data-s="target" inputmode="decimal" value="${ST.target}"></div>
   <div><label>${t('ปรับค่าคงที่ได้สูงสุด (± %)','Max constant change (± %)')}</label><input data-s="maxadj" inputmode="decimal" value="${ST.maxadj}"></div>
-  <div><label>${t('ทศนิยมค่าคงที่ (ค่าเริ่ม)','Constant decimals (default)')}</label><input data-s="dec" inputmode="numeric" value="${ST.dec}"></div></div>
+  <div><label>${t('ทศนิยมค่าคงที่ (ค่าเริ่ม)','Constant decimals (default)')}</label><input data-s="dec" inputmode="numeric" value="${ST.dec}"></div>
+  <div><label>${t('เกณฑ์ผ่านจุดต่ำ Q1 (± %) — ว่าง = ISO ตามคลาส','Pass limit low flow Q1 (± %) — blank = ISO by class')}</label><input data-s="limLow" inputmode="decimal" value="${esc(ST.limLow)}" placeholder="ISO"></div>
+  <div><label>${t('เกณฑ์ผ่านจุดสูง Q2/Q3 (± %) — ว่าง = ISO','Pass limit high flow Q2/Q3 (± %) — blank = ISO')}</label><input data-s="limHigh" inputmode="decimal" value="${esc(ST.limHigh)}" placeholder="ISO"></div>
+  <div><label>${t('ปริมาตรทดสอบตั้งต้น Q1 (L)','Default test volume Q1 (L)')}</label><input data-s="v0" inputmode="decimal" value="${ST.v0}"></div>
+  <div><label>${t('ปริมาตรทดสอบตั้งต้น Q2 (L)','Default test volume Q2 (L)')}</label><input data-s="v1" inputmode="decimal" value="${ST.v1}"></div>
+  <div><label>${t('ปริมาตรทดสอบตั้งต้น Q3 (L)','Default test volume Q3 (L)')}</label><input data-s="v2" inputmode="decimal" value="${ST.v2}"></div></div>
+  <p class="hint">${t('ค่าปริมาตรตั้งต้นเป็นค่าสมมติของระบบ (5/10/20 L) — ให้ตั้งตามวิธีทดสอบของโรงงานคุณ · เกณฑ์ผ่านเว้นว่างไว้จะใช้ ISO 4064 ตามคลาสมิเตอร์ และแก้เฉพาะครั้งได้ที่แท็บ ②','Default volumes (5/10/20 L) are placeholders — set them to your factory procedure · blank limit = ISO 4064 by class; you can also override per test in ②')}</p>
   <p class="hint">${t('ข้อมูลเก็บในเบราว์เซอร์ของเครื่องนี้เท่านั้น — ส่งออก JSON สำรองเป็นประจำ และอย่าล้างข้อมูลเบราว์เซอร์โดยไม่สำรอง','Data lives only in this browser — export a JSON backup regularly and never clear browser data without one.')}</p>
   ${S.mode==='demo'?`<button class="btn sm" data-act="reset-demo">${t('รีเซ็ตข้อมูลตัวอย่าง','Reset demo data')}</button>`:''}</details>`;
  $('#q-s').oninput=e=>{S.q=e.target.value;const p=e.target.selectionStart;vQa();const n=$('#q-s');n.focus();n.setSelectionRange(p,p)};
- $$('[data-s]').forEach(i=>i.onchange=()=>{const k=i.dataset.s;ST[k]=['op','bench'].includes(k)?i.value.trim():(num(i.value)||DEF[k]);saveSt();toast(t('บันทึกการตั้งค่า','Settings saved'))});
+ $$('[data-s]').forEach(i=>i.onchange=()=>{const k=i.dataset.s;ST[k]=['bench'].includes(k)?i.value.trim():['limLow','limHigh'].includes(k)?(num(i.value)>0?String(num(i.value)):''):(num(i.value)||DEF[k]);if(/^v[012]$/.test(k))S.draft=null;saveSt();toast(t('บันทึกการตั้งค่า','Settings saved'))});
  $('#f-bk').onchange=ev=>{const f=ev.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>impBackup(String(r.result));r.readAsText(f)};
  if(curM())qDet()}
 function qDet(){const m=curM(),bad=verify(m);
@@ -546,6 +602,7 @@ let ST0;
 
 /* ============ events ============ */
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,v=b.dataset.v;
+ if(OPACT.includes(a)&&!needOp())return;
  if(a==='tab'){S.tab=v;render()}
  else if(a==='lang'){S.lang=S.lang==='th'?'en':'th';LS.set('fsl.lang',S.lang);render()}
  else if(a==='mode'){S.mode=S.mode==='demo'?'real':'demo';LS.set('fsl.meterlab.mode',S.mode);S.cur=null;S.draft=null;S.imp=null;load();render()}
@@ -558,6 +615,9 @@ document.addEventListener('click',ev=>{const b=ev.target.closest('[data-act]');i
  else if(a==='save-test')saveTest();
  else if(a==='save-adj')saveAdj();
  else if(a==='k-parse')kParseAct();else if(a==='k-copy')kCopy();else if(a==='k-saveplan')kSavePlan();else if(a==='k-verify')kVerify();
+ else if(a==='kh-view'){S.kh=S.kh===+v?null:+v;render()}
+ else if(a==='kh-copy')khCopy(v);
+ else if(a==='kh-rollback')khRollback(v);
  else if(a==='save-bv')saveBV();
  else if(a==='save-life')saveLife();
  else if(a==='pick'){S.cur=v;S.draft=null;render()}
